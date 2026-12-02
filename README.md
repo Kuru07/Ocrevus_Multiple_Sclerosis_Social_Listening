@@ -1,16 +1,23 @@
-# Ocrevus Social Intelligence
+# socialpipe
 
-An AI-powered social listening and classification platform for analysing conversations around Ocrevus and Multiple Sclerosis (MS).
+Automated, config-driven pipeline that classifies US X/Twitter posts about Multiple Sclerosis and Ocrevus (Sprinklr in, tagged output out).
 
-## Features
-- Text preprocessing and noise filtering
-- Drug and entity detection
-- LLM-based classification
-- Sentiment and topic analysis
-- Structured insights and reporting
+Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Tech Stack
-Python | Gemini API | LLMs | Data Analytics
+## Top-level layout
 
-## Status
-🚧 Initial Development
+| Folder / file | What it is |
+|---|---|
+| `packages/` | All Python code: `ports` (interfaces), `core` (engine), `adapters` (vendor integrations) |
+| `packs/` | Business-facing configuration, one pack per pipeline (no code) |
+| `frontend/appscript/` | Google Apps Script editor UI (contract, guard, publisher) |
+| `.github/workflows/` | GitHub Actions: scheduled runs, backfill, evaluation, audits, CI |
+| `tests/` | Contract, unit and end-to-end tests |
+| `tools/` | Developer scripts (contract export, pack scaffolding) |
+| `docs/` | Documentation |
+| `pyproject.toml` | Workspace root and tooling config |
+
+## Dependency rules
+- `core` never imports `adapters`; `adapters` import only `ports`.
+- `packs` are read by core at runtime, never imported.
+- Apps Script talks to the backend only through `contract.json` and workflow dispatch.
