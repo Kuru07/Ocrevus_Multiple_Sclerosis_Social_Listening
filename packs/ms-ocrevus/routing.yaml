@@ -1,0 +1,10 @@
+version: 1
+
+primary_drug: Ocrevus
+
+buckets:
+  ocrevus_only: Ocrevus Only
+  ocrevus_vs_competitor: Ocrevus vs. Competitor
+  competitor_only: Competitor Only
+  general_ms: General MS (No Drug)
+  noise: Noise

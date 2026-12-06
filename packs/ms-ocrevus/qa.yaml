@@ -1,0 +1,4 @@
+version: 1
+
+confidence_threshold: 0.6
+auto_noise_audit_percent: 5

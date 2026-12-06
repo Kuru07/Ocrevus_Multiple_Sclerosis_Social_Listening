@@ -1,0 +1,51 @@
+version: 1
+
+topics:
+  - id: 1
+    name: Efficacy & Clinical Outcomes
+  - id: 2
+    name: Safety, Side Effects & Tolerability
+  - id: 3
+    name: Administration & Treatment Experience
+  - id: 4
+    name: Switching & Competitor Comparison
+  - id: 5
+    name: Unmet Needs & Care Gaps
+  - id: 6
+    name: Alternative, Holistic & Lifestyle Care
+  - id: 7
+    name: Access, Cost & Coverage
+  - id: 8
+    name: Mechanism, R&D & Approvals
+  - id: 9
+    name: Diagnosis & Healthcare Navigation
+  - id: 10
+    name: Awareness, Community & Misconceptions
+    aliases:
+      - Awareness & Community
+  - id: 11
+    name: Non-MS / Noise
+    aliases:
+      - Noise
+
+speaker_voices:
+  - Patient
+  - Caregiver / Family
+  - HCP / Clinical
+  - Advocate / Org
+  - Unknown
+
+sentiments:
+  - Positive
+  - Negative
+  - Neutral
+  - Mixed
+
+canonical_drugs:
+  - Ocrevus
+  - Kesimpta
+  - Briumvi
+  - Tysabri
+  - Mavenclad
+  - Rituximab
+  - Other_DMT
