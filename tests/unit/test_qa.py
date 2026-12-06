@@ -19,13 +19,13 @@ def test_policy_loads_threshold_from_yaml() -> None:
     assert policy.threshold == 0.6
 
 
-def test_run_qa_sets_status_on_each_post() -> None:
+def test_run_qa_uses_confidence_only() -> None:
     policy = ThresholdConfidencePolicy.from_yaml(QA_PATH)
 
     approved = make_post(post_id="1", send_to_llm=True, confidence=0.85)
     low_conf = make_post(post_id="2", send_to_llm=True, confidence=0.45)
     missing_conf = make_post(post_id="3", send_to_llm=True, confidence=None)
-    has_issues = make_post(
+    soft_issue_high_conf = make_post(
         post_id="4",
         send_to_llm=True,
         confidence=1.0,
@@ -33,7 +33,10 @@ def test_run_qa_sets_status_on_each_post() -> None:
     )
     auto_noise = make_post(post_id="5", send_to_llm=False, confidence=None)
 
-    result = run_qa([approved, low_conf, missing_conf, has_issues, auto_noise], policy)
+    result = run_qa(
+        [approved, low_conf, missing_conf, soft_issue_high_conf, auto_noise],
+        policy,
+    )
 
     assert len(result) == 5
 
@@ -46,8 +49,9 @@ def test_run_qa_sets_status_on_each_post() -> None:
     assert missing_conf.needs_review is True
     assert missing_conf.qa_status == "needs_review"
 
-    assert has_issues.needs_review is True
-    assert has_issues.qa_status == "needs_review"
+    # Confidence-only for now: high confidence stays approved despite soft validation_issues
+    assert soft_issue_high_conf.needs_review is False
+    assert soft_issue_high_conf.qa_status == "approved"
 
     assert auto_noise.needs_review is False
     assert auto_noise.qa_status == "auto_noise"

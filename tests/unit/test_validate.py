@@ -33,15 +33,25 @@ def test_rules_inherit_from_rule_abc(allowed_rule: AllowedValuesRule) -> None:
     assert isinstance(PreDrugMismatchRule(), Rule)
 
 
-def test_valid_post_from_llm_json_passes(allowed_rule: AllowedValuesRule) -> None:
+@pytest.mark.parametrize(
+    "topic_name",
+    [
+        "Awareness, Community & Misconceptions",
+        "Awareness & Community",
+        "Misconceptions",
+    ],
+)
+def test_valid_posts_with_mandated_topics_pass(
+    allowed_rule: AllowedValuesRule, topic_name: str
+) -> None:
     post = make_post(
         post_id="59090",
         raw_text="Rt x.com/amalyapharma/s...",
         group_id=17074,
-        is_ms_related=True,
-        drugs_mentioned=[],
+        ms_matched=True,
+        pre_drugs=["Ocrevus"],
         speaker_voice="Unknown",
-        primary_topic="Awareness & Community",
+        primary_topic=topic_name,
         sentiment="Neutral",
         confidence=1.0,
     )
@@ -52,7 +62,7 @@ def test_valid_post_from_llm_json_passes(allowed_rule: AllowedValuesRule) -> Non
 def test_allowed_values_catches_bad_labels(allowed_rule: AllowedValuesRule) -> None:
     post = make_post(
         post_id="1",
-        is_ms_related=True,
+        ms_matched=True,
         drugs_mentioned=["Ocrevus", "FakeDrug"],
         speaker_voice="Alien",
         primary_topic=99,
@@ -65,38 +75,38 @@ def test_allowed_values_catches_bad_labels(allowed_rule: AllowedValuesRule) -> N
 def test_topic_11_rule_enforces_ms_consistency() -> None:
     rule = Topic11Rule()
 
-    bad_non_ms = make_post(post_id="1", is_ms_related=False, primary_topic=2)
+    bad_non_ms = make_post(post_id="1", ms_matched=False, primary_topic=2)
     assert len(rule.check(bad_non_ms)) == 1
 
-    bad_ms = make_post(post_id="2", is_ms_related=True, primary_topic=11)
+    bad_ms = make_post(post_id="2", ms_matched=True, primary_topic=11)
     assert len(rule.check(bad_ms)) == 1
 
-    good_noise = make_post(post_id="3", is_ms_related=False, primary_topic=11)
+    good_noise = make_post(post_id="3", ms_matched=False, primary_topic=11)
     assert rule.check(good_noise) == []
 
     good_ms = make_post(
         post_id="4",
-        is_ms_related=True,
+        ms_matched=True,
         primary_topic="Safety, Side Effects & Tolerability",
     )
     assert rule.check(good_ms) == []
 
 
-def test_pre_drug_mismatch_rule_flags_missing_drug() -> None:
+def test_pre_drug_mismatch_rule_checks_only_when_drugs_mentioned_populated() -> None:
     rule = PreDrugMismatchRule()
 
-    post = make_post(
+    no_llm_drugs = make_post(
         post_id="1",
+        send_to_llm=True,
+        pre_drugs=["Ocrevus"],
+        drugs_mentioned=[],
+    )
+    assert rule.check(no_llm_drugs) == []
+
+    mismatch = make_post(
+        post_id="2",
         send_to_llm=True,
         pre_drugs=["Ocrevus", "Kesimpta"],
         drugs_mentioned=["Ocrevus"],
     )
-    assert rule.check(post) == ["pre_drug missing from drugs_mentioned: Kesimpta"]
-
-    noise_post = make_post(
-        post_id="2",
-        send_to_llm=False,
-        pre_drugs=["Ocrevus"],
-        drugs_mentioned=[],
-    )
-    assert rule.check(noise_post) == []
+    assert rule.check(mismatch) == ["pre_drug missing from drugs_mentioned: Kesimpta"]

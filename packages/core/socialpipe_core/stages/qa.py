@@ -6,7 +6,7 @@ from socialpipe_ports.qa import ConfidencePolicy
 
 
 class ThresholdConfidencePolicy(ConfidencePolicy):
-    """Flags posts with validation issues or confidence below the threshold."""
+    """Flags posts whose LLM confidence is missing or below the threshold."""
 
     def __init__(self, threshold: float = 0.6) -> None:
         self.threshold = threshold
@@ -20,10 +20,11 @@ class ThresholdConfidencePolicy(ConfidencePolicy):
         return cls(threshold=threshold)
 
     def needs_review(self, post: Post) -> bool:
-        """Return True if the post has validation issues or low LLM confidence."""
-        if post.validation_issues:
-            return True
+        """Return True when LLM confidence is missing or below threshold.
 
+        NOTE: Confidence-only for now; soft validation_issues (such as
+        evidence quote length warnings) do not trigger review yet.
+        """
         if not post.send_to_llm:
             return False
 

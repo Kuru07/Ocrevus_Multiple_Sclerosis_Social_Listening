@@ -59,7 +59,8 @@ class AllowedValuesRule(Rule):
         if post.primary_topic is not None and post.primary_topic not in self.allowed_topics:
             errors.append(f"invalid primary_topic: {post.primary_topic}")
 
-        for drug in post.drugs_mentioned:
+        drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
+        for drug in drugs:
             if drug not in self.allowed_drugs:
                 errors.append(f"non-canonical drug: {drug}")
 
@@ -67,7 +68,7 @@ class AllowedValuesRule(Rule):
 
 
 class Topic11Rule(Rule):
-    """Checks that is_ms_related is False if and only if primary_topic is Topic 11."""
+    """Checks that MS relevance is False if and only if primary_topic is Topic 11."""
 
     def __init__(self, noise_topics: set | None = None) -> None:
         if noise_topics is None:
@@ -76,27 +77,28 @@ class Topic11Rule(Rule):
             self.noise_topics = noise_topics
 
     def check(self, post: Post) -> list[str]:
-        """Check consistency between is_ms_related and Topic 11."""
+        """Check consistency between MS relevance (ms_matched / is_ms_related) and Topic 11."""
         if post.primary_topic is None:
             return []
 
+        is_ms = bool(post.ms_matched or post.is_ms_related)
         is_noise_topic = post.primary_topic in self.noise_topics
 
-        if not post.is_ms_related and not is_noise_topic:
-            return ["is_ms_related is False so primary_topic must be Topic 11"]
+        if not is_ms and not is_noise_topic:
+            return ["MS relevance is False so primary_topic must be Topic 11"]
 
-        if post.is_ms_related and is_noise_topic:
-            return ["primary_topic cannot be Topic 11 when is_ms_related is True"]
+        if is_ms and is_noise_topic:
+            return ["primary_topic cannot be Topic 11 when post is MS-related"]
 
         return []
 
 
 class PreDrugMismatchRule(Rule):
-    """Flags posts where pre-tagger found a drug that the LLM left out."""
+    """Flags posts where pre-tagger found a drug that LLM drugs_mentioned left out."""
 
     def check(self, post: Post) -> list[str]:
-        """Return a warning for each pre_drug missing from drugs_mentioned."""
-        if not post.send_to_llm:
+        """Return warnings when drugs_mentioned is populated and drops a pre_drug."""
+        if not post.send_to_llm or not post.drugs_mentioned:
             return []
 
         warnings: list[str] = []

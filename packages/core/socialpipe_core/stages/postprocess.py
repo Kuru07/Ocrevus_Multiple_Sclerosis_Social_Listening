@@ -7,7 +7,7 @@ def decide_entity_bucket(
     drugs_mentioned: list[str],
     config: RoutingConfig | None = None,
 ) -> str:
-    """Compute final Entity Bucket from LLM-confirmed MS and drug fields."""
+    """Compute final Entity Bucket from MS relevance and canonical drug list."""
     cfg = config or RoutingConfig()
     if not is_ms_related:
         return cfg.buckets.noise
@@ -37,9 +37,9 @@ def decide_entity_bucket(
 def run_postprocess(
     posts: list[Post], config: RoutingConfig | None = None
 ) -> list[Post]:
-    """Compute final Entity Bucket on every post after LLM classification."""
+    """Compute Entity Bucket on every post using Phase 1 or Phase 2 MS/drug fields."""
     for post in posts:
-        post.entity_bucket = decide_entity_bucket(
-            post.is_ms_related, post.drugs_mentioned, config=config
-        )
+        is_ms = bool(post.ms_matched or post.is_ms_related)
+        drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
+        post.entity_bucket = decide_entity_bucket(is_ms, drugs, config=config)
     return posts
