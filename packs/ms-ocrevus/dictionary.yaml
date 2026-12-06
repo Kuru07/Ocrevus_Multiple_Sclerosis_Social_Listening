@@ -1,0 +1,136 @@
+version: 1
+
+drugs:
+  Ocrevus:
+    - Ocrevus
+    - ocrelizumab
+    - Zunovo
+    - Ocrevis
+    - Ocrevous
+  Kesimpta:
+    - Kesimpta
+    - ofatumumab
+    - Kesimpa
+  Briumvi:
+    - Briumvi
+    - ublituximab
+  Tysabri:
+    - Tysabri
+    - natalizumab
+    - Tyruko
+  Mavenclad:
+    - Mavenclad
+    - cladribine
+  Rituximab:
+    - Rituxan
+    - rituximab
+    - Truxima
+    - Ruxience
+  Other_DMT:
+    - Tecfidera
+    - Gilenya
+    - Zeposia
+    - Mayzent
+    - Aubagio
+    - Lemtrada
+    - Copaxone
+    - Rebif
+    - Avonex
+    - Plegridy
+    - Vumerity
+    - fingolimod
+    - siponimod
+    - dimethyl fumarate
+    - fenebrutinib
+    - tolebrutinib
+    - frexalimab
+
+slang_hints:
+  - 6-month infusion
+  - monthly shot
+  - 1-hour infusion
+  - JCV
+
+ms_detection:
+  strong_terms:
+    - multiple sclerosis
+    - RRMS
+    - PPMS
+    - SPMS
+    - relapsing remitting
+  hashtag_prefix: "#MS"
+  standalone_uppercase_token: MS
+  exclusions:
+    - MS Teams
+    - MS Paint
+    - MS Office
+    - MS Word
+    - MS Excel
+    - MS-DOS
+    - MSNBC
+    - Master of Science
+  weak_terms:
+    - CIS
+    - lesions
+    - DMT
+
+sentiment_lexicon:
+  positive:
+    - working well
+    - works well
+    - great
+    - effective
+    - helpful
+    - relief
+    - stable
+    - no relapses
+    - no new lesions
+    - hopeful
+    - grateful
+    - thankful
+    - love
+    - improved
+    - improvement
+    - success
+    - good
+    - better
+    - best
+    - amazing
+  negative:
+    - side effect
+    - side effects
+    - crap gap
+    - wearing off
+    - relapse
+    - relapsed
+    - progression
+    - worse
+    - worst
+    - pain
+    - fatigue
+    - infection
+    - infections
+    - pml
+    - allergic
+    - reaction
+    - hair loss
+    - hair thinning
+    - denied
+    - denial
+    - expensive
+    - cost
+    - scared
+    - worried
+    - awful
+    - terrible
+    - bad
+    - fail
+    - failed
+  negation_words:
+    - "not"
+    - "no"
+    - "never"
+    - "without"
+    - "neither"
+    - "nor"
+

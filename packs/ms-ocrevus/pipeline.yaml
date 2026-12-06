@@ -1,0 +1,18 @@
+version: 1
+pipeline_id: ms-ocrevus
+
+phase1:
+  batch_size: 1500
+  source_sheet: Master Data  # Default sheet name for XLSX inputs (falls back to active sheet if absent)
+  state_backend: sqlite
+  cleaning_steps:
+    - remove_rt_prefix
+    - remove_urls
+    - remove_usernames
+    - collapse_whitespace
+  output_sheets:
+    - Raw Main
+    - Duplicate Posts
+    - Unique Posts
+    - Noise Posts
+  fail_on_cell_overflow: true
