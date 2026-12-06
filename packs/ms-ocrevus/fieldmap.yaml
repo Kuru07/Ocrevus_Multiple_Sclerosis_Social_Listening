@@ -1,0 +1,84 @@
+version: 1
+
+text_resolution:
+  # Ordered fallback columns; first non-empty/non-whitespace value is used
+  fallback_columns:
+    - Message
+    - Title
+    - Syndicated text
+  # Optional composite mode: "fallback" (default) or "title_plus_message"
+  mode: fallback
+
+# Strictly case-sensitive source column names (do NOT equate "Post ID" with "Post Id")
+source_columns:
+  post_id: Post ID
+  universal_message_id: UniversalMessageId
+  social_network: SocialNetwork
+  sender_user_id: SenderUserId
+  sender_screen_name: SenderScreenName
+  sender_profile_link: SenderProfileLink
+  sender_followers_count: Sender Followers Count
+  sender_influencer_score: SenderInfluencerScore
+  sender_age: SenderAge
+  sender_gender: SenderGender
+  created_time: CreatedTime
+  country_code: CountryCode
+  language_code: LanguageCode
+  permalink: Permalink
+
+# Columns that MUST exist in the input header before processing starts
+required_source_columns:
+  - Post ID
+  - Message
+  - CreatedTime
+
+# Exact 24-column schema for Unique Posts (Sheet 3)
+unique_posts_columns:
+  - Group_ID
+  - Repeated_Count
+  - Post ID
+  - SenderUserId
+  - SenderScreenName
+  - SenderProfileLink
+  - Sender Followers Count
+  - SenderInfluencerScore
+  - SenderAge
+  - SenderGender
+  - Message
+  - CreatedTime
+  - CountryCode
+  - Sentiment
+  - Entity Bucket
+  - Drug Mentions
+  - Year-Month
+  - Speaker_Voice
+  - Ocrevus_Sentiment
+  - Competitor_Sentiment
+  - MS_Sentiment
+  - topics
+  - theme
+  - justification
+
+duplicate_posts_columns:
+  - Group_ID
+  - Post ID
+  - UniversalMessageId
+  - SenderUserId
+  - SenderScreenName
+  - Message
+  - CreatedTime
+  - CountryCode
+  - Year-Month
+
+noise_posts_columns:
+  - Group_ID
+  - source_row
+  - Post ID
+  - UniversalMessageId
+  - SenderUserId
+  - SenderScreenName
+  - Message
+  - CreatedTime
+  - CountryCode
+  - Year-Month
+  - noise_reason

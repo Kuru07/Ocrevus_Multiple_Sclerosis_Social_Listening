@@ -1,11 +1,15 @@
-from abc import ABC, abstractmethod
+"""Router port for deterministic Entity Bucket assignment."""
+
+from __future__ import annotations
+
+from typing import Protocol
 
 from socialpipe_ports.models import Post
 
 
-class Router(ABC):
-    """Base rulebook for computing a post's Entity Bucket."""
+class Router(Protocol):
+    """Computes deterministic Entity Bucket from rule-tagged drug and MS flags."""
 
-    @abstractmethod
-    def apply(self, post: Post) -> Post:
-        """Compute and set post.entity_bucket."""
+    def route(self, post: Post) -> str:
+        """Return Entity Bucket label for the given Post."""
+        ...

@@ -53,7 +53,7 @@ class AllowedValuesRule(Rule):
         if post.speaker_voice is not None and post.speaker_voice not in self.allowed_speakers:
             errors.append(f"invalid speaker_voice: {post.speaker_voice}")
 
-        if post.sentiment is not None and post.sentiment not in self.allowed_sentiments:
+        if post.sentiment and post.sentiment not in self.allowed_sentiments:
             errors.append(f"invalid sentiment: {post.sentiment}")
 
         if post.primary_topic is not None and post.primary_topic not in self.allowed_topics:

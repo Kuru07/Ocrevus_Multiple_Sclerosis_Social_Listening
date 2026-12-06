@@ -7,6 +7,12 @@ from socialpipe_ports.qa import ConfidencePolicy
 QA_PATH = Path(__file__).resolve().parents[2] / "packs" / "ms-ocrevus" / "qa.yaml"
 
 
+def make_post(**kwargs) -> Post:
+    defaults = {"source_row": 1, "post_id": "1", "raw_text": "", "raw_row": {}}
+    defaults.update(kwargs)
+    return Post(**defaults)
+
+
 def test_policy_loads_threshold_from_yaml() -> None:
     policy = ThresholdConfidencePolicy.from_yaml(QA_PATH)
     assert isinstance(policy, ConfidencePolicy)
@@ -16,16 +22,16 @@ def test_policy_loads_threshold_from_yaml() -> None:
 def test_run_qa_sets_status_on_each_post() -> None:
     policy = ThresholdConfidencePolicy.from_yaml(QA_PATH)
 
-    approved = Post(post_id="1", send_to_llm=True, confidence=0.85)
-    low_conf = Post(post_id="2", send_to_llm=True, confidence=0.45)
-    missing_conf = Post(post_id="3", send_to_llm=True, confidence=None)
-    has_issues = Post(
+    approved = make_post(post_id="1", send_to_llm=True, confidence=0.85)
+    low_conf = make_post(post_id="2", send_to_llm=True, confidence=0.45)
+    missing_conf = make_post(post_id="3", send_to_llm=True, confidence=None)
+    has_issues = make_post(
         post_id="4",
         send_to_llm=True,
         confidence=1.0,
         validation_issues=["evidence quote not 3-8 words (2)"],
     )
-    auto_noise = Post(post_id="5", send_to_llm=False, confidence=None)
+    auto_noise = make_post(post_id="5", send_to_llm=False, confidence=None)
 
     result = run_qa([approved, low_conf, missing_conf, has_issues, auto_noise], policy)
 

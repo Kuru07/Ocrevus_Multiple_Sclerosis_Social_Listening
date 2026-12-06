@@ -16,6 +16,12 @@ TAXONOMY_PATH = (
 )
 
 
+def make_post(**kwargs) -> Post:
+    defaults = {"source_row": 1, "post_id": "1", "raw_text": "", "raw_row": {}}
+    defaults.update(kwargs)
+    return Post(**defaults)
+
+
 @pytest.fixture(scope="module")
 def allowed_rule() -> AllowedValuesRule:
     return AllowedValuesRule.from_yaml(TAXONOMY_PATH)
@@ -28,10 +34,10 @@ def test_rules_inherit_from_rule_abc(allowed_rule: AllowedValuesRule) -> None:
 
 
 def test_valid_post_from_llm_json_passes(allowed_rule: AllowedValuesRule) -> None:
-    post = Post(
+    post = make_post(
         post_id="59090",
-        text="Rt x.com/amalyapharma/s...",
-        group_id="17074",
+        raw_text="Rt x.com/amalyapharma/s...",
+        group_id=17074,
         is_ms_related=True,
         drugs_mentioned=[],
         speaker_voice="Unknown",
@@ -44,7 +50,7 @@ def test_valid_post_from_llm_json_passes(allowed_rule: AllowedValuesRule) -> Non
 
 
 def test_allowed_values_catches_bad_labels(allowed_rule: AllowedValuesRule) -> None:
-    post = Post(
+    post = make_post(
         post_id="1",
         is_ms_related=True,
         drugs_mentioned=["Ocrevus", "FakeDrug"],
@@ -59,23 +65,27 @@ def test_allowed_values_catches_bad_labels(allowed_rule: AllowedValuesRule) -> N
 def test_topic_11_rule_enforces_ms_consistency() -> None:
     rule = Topic11Rule()
 
-    bad_non_ms = Post(post_id="1", is_ms_related=False, primary_topic=2)
+    bad_non_ms = make_post(post_id="1", is_ms_related=False, primary_topic=2)
     assert len(rule.check(bad_non_ms)) == 1
 
-    bad_ms = Post(post_id="2", is_ms_related=True, primary_topic=11)
+    bad_ms = make_post(post_id="2", is_ms_related=True, primary_topic=11)
     assert len(rule.check(bad_ms)) == 1
 
-    good_noise = Post(post_id="3", is_ms_related=False, primary_topic=11)
+    good_noise = make_post(post_id="3", is_ms_related=False, primary_topic=11)
     assert rule.check(good_noise) == []
 
-    good_ms = Post(post_id="4", is_ms_related=True, primary_topic="Safety, Side Effects & Tolerability")
+    good_ms = make_post(
+        post_id="4",
+        is_ms_related=True,
+        primary_topic="Safety, Side Effects & Tolerability",
+    )
     assert rule.check(good_ms) == []
 
 
 def test_pre_drug_mismatch_rule_flags_missing_drug() -> None:
     rule = PreDrugMismatchRule()
 
-    post = Post(
+    post = make_post(
         post_id="1",
         send_to_llm=True,
         pre_drugs=["Ocrevus", "Kesimpta"],
@@ -83,7 +93,7 @@ def test_pre_drug_mismatch_rule_flags_missing_drug() -> None:
     )
     assert rule.check(post) == ["pre_drug missing from drugs_mentioned: Kesimpta"]
 
-    noise_post = Post(
+    noise_post = make_post(
         post_id="2",
         send_to_llm=False,
         pre_drugs=["Ocrevus"],

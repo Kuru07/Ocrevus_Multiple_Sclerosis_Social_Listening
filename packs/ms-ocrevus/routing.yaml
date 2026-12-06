@@ -1,6 +1,5 @@
 version: 1
-
-primary_drug: Ocrevus
+primary_brand: Ocrevus
 
 buckets:
   ocrevus_only: Ocrevus Only
