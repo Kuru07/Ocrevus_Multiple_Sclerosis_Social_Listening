@@ -6,7 +6,7 @@ import importlib
 from pathlib import Path
 from typing import Any
 
-from socialpipe_ports.sink import Sink
+from socialpipe_ports.sink import ClassifiedSink, Sink
 from socialpipe_ports.source import SourceConnector
 from socialpipe_ports.state import StateStore
 
@@ -22,6 +22,8 @@ _STATE_ADAPTERS: dict[str, str] = {
 
 _SINK_ADAPTERS: dict[str, str] = {
     "xlsx_workbook": "socialpipe_adapters.sinks.xlsx_workbook:XlsxWorkbookSink",
+    "classified_xlsx": "socialpipe_adapters.sinks.xlsx_workbook:ClassifiedXlsxSink",
+    "classified_csv": "socialpipe_adapters.sinks.csv:CsvClassifiedSink",
 }
 
 
@@ -69,3 +71,28 @@ def create_xlsx_sink(
         sheet_names=tuple(sheet_names),
         fail_on_cell_overflow=fail_on_cell_overflow,
     )
+
+
+def create_classified_sink(
+    output_path: str | Path,
+    *,
+    main_sheet: str = "Unique Posts",
+    qa_sheet: str = "QA Review",
+    qa_output_path: str | Path | None = None,
+    fail_on_cell_overflow: bool = True,
+) -> ClassifiedSink:
+    """Create a Phase 2 ClassifiedSink (.csv or .xlsx) based on extension."""
+    path = Path(output_path)
+    ext = path.suffix.lower()
+    if ext == ".csv":
+        cls = _load_symbol(_SINK_ADAPTERS["classified_csv"])
+        return cls(output_path=path, qa_output_path=qa_output_path)
+    if ext in (".xlsx", ".xlsm"):
+        cls = _load_symbol(_SINK_ADAPTERS["classified_xlsx"])
+        return cls(
+            output_path=path,
+            main_sheet=main_sheet,
+            qa_sheet=qa_sheet,
+            fail_on_cell_overflow=fail_on_cell_overflow,
+        )
+    raise ValueError(f"Unsupported classified export format {ext!r}. Use .csv or .xlsx.")

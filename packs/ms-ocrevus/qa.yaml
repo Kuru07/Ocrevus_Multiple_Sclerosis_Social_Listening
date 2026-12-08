@@ -1,0 +1,7 @@
+version: 1
+
+# NOTE: For now, QA flags posts using confidence_threshold only (soft validation_issues
+# like quote-length warnings are not treated as review triggers yet).
+confidence_threshold: 0.6
+auto_noise_audit_percent: 5
+review_on_validation_issues: false

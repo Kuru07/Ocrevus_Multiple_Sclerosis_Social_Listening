@@ -16,8 +16,9 @@ class RawRecord:
 
 @dataclass(slots=True)
 class Post:
-    """Canonical internal post record enriched across Phase 1 stages."""
+    """Canonical internal post record enriched across Phase 1 and Phase 2 stages."""
 
+    # --- Phase 1: Ingestion, cleaning, rule tagging & dedup ---
     source_row: int
     post_id: str
     raw_text: str
@@ -47,6 +48,20 @@ class Post:
     dedup_key: str = ""
     group_id: int | None = None
     repeated_count: int = 1
+
+    # --- Phase 2: LLM classification, validation & QA ---
+    is_ms_related: bool = False
+    drugs_mentioned: list[str] = field(default_factory=list)
+    speaker_voice: str | None = None
+    primary_topic: str | int | None = None
+    theme: str | None = None
+    confidence: float | None = None
+    reason: str = ""
+    validation_issues: list[str] = field(default_factory=list)
+    consolidated_theme: str | None = None
+    theme_justification: str = ""
+    needs_review: bool = False
+    qa_status: str = ""
 
 
 @dataclass(slots=True)
