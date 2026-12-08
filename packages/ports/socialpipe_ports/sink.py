@@ -32,3 +32,16 @@ class Sink(Protocol):
     ) -> str:
         """Write Raw Main, Duplicate Posts, Unique Posts, and Noise Posts."""
         ...
+
+
+class ClassifiedSink(Protocol):
+    """Output sink for writing Phase 2 classified posts (CSV or XLSX)."""
+
+    def write_classified(
+        self,
+        columns: list[str],
+        rows: Iterable[dict[str, Any]],
+        qa_rows: Iterable[dict[str, Any]] = (),
+    ) -> str:
+        """Write classified rows (and optional QA review rows) atomically."""
+        ...

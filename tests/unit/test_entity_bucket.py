@@ -5,13 +5,18 @@ import yaml
 
 from socialpipe_core.builtin.yaml_router import YamlRouter
 from socialpipe_core.config.schema import RoutingConfig
-from socialpipe_core.stages.postprocess import decide_entity_bucket, run_postprocess
+from socialpipe_core.stages.postprocess import (
+    TopicCatalog,
+    decide_entity_bucket,
+    format_numbered_topic,
+    run_postprocess,
+)
 from socialpipe_ports.models import Post
 from socialpipe_ports.routing import Router
 
-ROUTING_PATH = (
-    Path(__file__).resolve().parents[2] / "packs" / "ms-ocrevus" / "routing.yaml"
-)
+PACK_DIR = Path(__file__).resolve().parents[2] / "packs" / "ms-ocrevus"
+ROUTING_PATH = PACK_DIR / "routing.yaml"
+TAXONOMY_PATH = PACK_DIR / "taxonomy.yaml"
 
 
 def make_post(**kwargs) -> Post:
@@ -24,6 +29,11 @@ def make_post(**kwargs) -> Post:
 def routing_config() -> RoutingConfig:
     data = yaml.safe_load(ROUTING_PATH.read_text(encoding="utf-8")) or {}
     return RoutingConfig(**data)
+
+
+@pytest.fixture(scope="module")
+def topic_catalog() -> TopicCatalog:
+    return TopicCatalog.from_yaml(TAXONOMY_PATH)
 
 
 def test_phase1_yaml_router_matches_protocol(routing_config: RoutingConfig) -> None:
@@ -56,20 +66,58 @@ def test_decide_entity_bucket(
     assert bucket == expected_bucket
 
 
-def test_run_postprocess_supports_phase1_and_phase2_fields(
+def test_format_numbered_topic_for_sov_modelling(topic_catalog: TopicCatalog) -> None:
+    assert (
+        format_numbered_topic("Diagnosis & Healthcare Navigation", topic_catalog)
+        == "9. Diagnosis & Healthcare Navigation"
+    )
+    assert format_numbered_topic(9, topic_catalog) == "9. Diagnosis & Healthcare Navigation"
+    assert (
+        format_numbered_topic("Awareness & Community", topic_catalog)
+        == "10. Awareness & Community"
+    )
+    assert (
+        format_numbered_topic("Awareness, Community & Misconceptions", topic_catalog)
+        == "10. Awareness & Community"
+    )
+    assert format_numbered_topic("Misconceptions", topic_catalog) == "11. Misconceptions"
+    assert (
+        format_numbered_topic("", topic_catalog, is_ms_related=False)
+        == "Non-MS / Noise"
+    )
+
+
+def test_run_postprocess_keeps_primary_topic_clean_and_routes_entity_bucket(
     routing_config: RoutingConfig,
 ) -> None:
     posts = [
-        make_post(post_id="1", ms_matched=True, pre_drugs=["Ocrevus"]),
-        make_post(post_id="2", ms_matched=True, pre_drugs=[]),
-        make_post(post_id="3", ms_matched=False, pre_drugs=[]),
-        make_post(post_id="4", is_ms_related=True, drugs_mentioned=["Ocrevus", "Kesimpta"]),
+        make_post(
+            post_id="1",
+            is_ms_related=True,
+            pre_drugs=["Ocrevus"],
+            primary_topic="Safety, Side Effects & Tolerability",
+        ),
+        make_post(
+            post_id="2",
+            ms_matched=True,
+            is_ms_related=False,
+            pre_drugs=["Rituximab"],
+            primary_topic="",
+        ),
+        make_post(
+            post_id="3",
+            is_ms_related=True,
+            drugs_mentioned=["Ocrevus", "Kesimpta"],
+            primary_topic="Switching & Competitor Comparison",
+        ),
     ]
 
     result = run_postprocess(posts, config=routing_config)
 
-    assert len(result) == 4
     assert result[0].entity_bucket == "Ocrevus Only"
-    assert result[1].entity_bucket == "General MS (No Drug)"
-    assert result[2].entity_bucket == "Noise"
-    assert result[3].entity_bucket == "Ocrevus vs. Competitor"
+    assert result[0].primary_topic == "Safety, Side Effects & Tolerability"
+
+    assert result[1].entity_bucket == "Noise"
+    assert result[1].primary_topic == ""
+
+    assert result[2].entity_bucket == "Ocrevus vs. Competitor"

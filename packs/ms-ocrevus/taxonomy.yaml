@@ -20,14 +20,13 @@ topics:
   - id: 9
     name: Diagnosis & Healthcare Navigation
   - id: 10
-    name: Awareness, Community & Misconceptions
+    name: Awareness & Community
     aliases:
-      - Awareness & Community
-      - Misconceptions
+      - Awareness, Community & Misconceptions
   - id: 11
-    name: Non-MS / Noise
-    aliases:
-      - Noise
+    name: Misconceptions
+
+non_ms_topic_label: Non-MS / Noise
 
 speaker_voices:
   - Patient
@@ -41,12 +40,3 @@ sentiments:
   - Negative
   - Neutral
   - Mixed
-
-canonical_drugs:
-  - Ocrevus
-  - Kesimpta
-  - Briumvi
-  - Tysabri
-  - Mavenclad
-  - Rituximab
-  - Other_DMT

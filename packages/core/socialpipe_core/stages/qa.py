@@ -6,7 +6,7 @@ from socialpipe_ports.qa import ConfidencePolicy
 
 
 class ThresholdConfidencePolicy(ConfidencePolicy):
-    """Flags posts whose LLM confidence is missing or below the threshold."""
+    """Flags MS-related LLM posts whose confidence is missing or below threshold."""
 
     def __init__(self, threshold: float = 0.6) -> None:
         self.threshold = threshold
@@ -20,12 +20,14 @@ class ThresholdConfidencePolicy(ConfidencePolicy):
         return cls(threshold=threshold)
 
     def needs_review(self, post: Post) -> bool:
-        """Return True when LLM confidence is missing or below threshold.
+        """Return True when an MS-related post has missing or low LLM confidence.
 
         NOTE: Confidence-only for now; soft validation_issues (such as
         evidence quote length warnings) do not trigger review yet.
+        Non-MS posts (is_ms_related=False) have confidence=None by design
+        and do not trigger review.
         """
-        if not post.send_to_llm:
+        if not post.send_to_llm or not post.is_ms_related:
             return False
 
         if post.confidence is None or post.confidence < self.threshold:
@@ -42,6 +44,8 @@ def run_qa(posts: list[Post], policy: ConfidencePolicy) -> list[Post]:
             post.qa_status = "needs_review"
         elif not post.send_to_llm:
             post.qa_status = "auto_noise"
+        elif not post.is_ms_related:
+            post.qa_status = "not_ms_related"
         else:
             post.qa_status = "approved"
     return posts

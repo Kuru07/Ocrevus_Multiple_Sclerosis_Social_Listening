@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import openpyxl
 
@@ -22,6 +22,51 @@ def _sanitize_and_validate_cell(
         if fail_on_overflow:
             raise CellLengthExceededError(sheet, row_num, column, len(value))
     return value
+
+
+def _append_sheet_rows(
+    wb: openpyxl.Workbook,
+    title: str,
+    headers: list[str],
+    rows: Iterable[dict[str, Any]],
+    fail_on_cell_overflow: bool,
+) -> None:
+    """Append header and validated rows to a write_only worksheet."""
+    ws = wb.create_sheet(title=title)
+    ws.append(headers)
+    for row_idx, row in enumerate(rows, start=2):
+        values = [
+            _sanitize_and_validate_cell(
+                row.get(col),
+                title,
+                row_idx,
+                col,
+                fail_on_cell_overflow,
+            )
+            for col in headers
+        ]
+        ws.append(values)
+
+
+def _write_workbook_atomic(
+    output_path: Path,
+    populate: Callable[[openpyxl.Workbook], None],
+) -> str:
+    """Populate a write_only workbook and write atomically via a temp file."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_suffix(".tmp.xlsx")
+    wb = openpyxl.Workbook(write_only=True)
+    try:
+        populate(wb)
+        wb.save(tmp_path)
+        wb.close()
+    except Exception:
+        wb.close()
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+    os.replace(tmp_path, output_path)
+    return str(output_path)
 
 
 class XlsxWorkbookSink:
@@ -55,20 +100,9 @@ class XlsxWorkbookSink:
         headers: list[str],
         rows: Iterable[dict[str, Any]],
     ) -> None:
-        ws = wb.create_sheet(title=title)
-        ws.append(headers)
-        for row_idx, row in enumerate(rows, start=2):
-            values = [
-                _sanitize_and_validate_cell(
-                    row.get(col),
-                    title,
-                    row_idx,
-                    col,
-                    self.fail_on_cell_overflow,
-                )
-                for col in headers
-            ]
-            ws.append(values)
+        _append_sheet_rows(
+            wb, title, headers, rows, self.fail_on_cell_overflow
+        )
 
     def write_workbook(
         self,
@@ -79,22 +113,52 @@ class XlsxWorkbookSink:
         noise_rows: Iterable[dict[str, Any]] = (),
     ) -> str:
         """Write Raw Main, Duplicate Posts, Unique Posts, and Noise Posts atomically."""
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.output_path.with_suffix(".tmp.xlsx")
 
-        wb = openpyxl.Workbook(write_only=True)
-        try:
+        def populate(wb: openpyxl.Workbook) -> None:
             self._write_sheet(wb, self.sheet_names[0], raw_headers, raw_rows)
-            self._write_sheet(wb, self.sheet_names[1], self.duplicate_columns, duplicate_rows)
-            self._write_sheet(wb, self.sheet_names[2], self.unique_columns, unique_rows)
+            self._write_sheet(
+                wb, self.sheet_names[1], self.duplicate_columns, duplicate_rows
+            )
+            self._write_sheet(
+                wb, self.sheet_names[2], self.unique_columns, unique_rows
+            )
             if self.noise_columns and len(self.sheet_names) >= 4:
-                self._write_sheet(wb, self.sheet_names[3], self.noise_columns, noise_rows)
-            wb.save(tmp_path)
-            wb.close()
-        except Exception:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-            raise
+                self._write_sheet(
+                    wb, self.sheet_names[3], self.noise_columns, noise_rows
+                )
 
-        os.replace(tmp_path, self.output_path)
-        return str(self.output_path)
+        return _write_workbook_atomic(self.output_path, populate)
+
+
+class ClassifiedXlsxSink:
+    """Writes Phase 2 classified posts and QA review rows atomically."""
+
+    def __init__(
+        self,
+        output_path: str | Path,
+        main_sheet: str = "Unique Posts",
+        qa_sheet: str = "QA Review",
+        fail_on_cell_overflow: bool = True,
+    ) -> None:
+        self.output_path = Path(output_path)
+        self.main_sheet = main_sheet
+        self.qa_sheet = qa_sheet
+        self.fail_on_cell_overflow = fail_on_cell_overflow
+
+    def write_classified(
+        self,
+        columns: list[str],
+        rows: Iterable[dict[str, Any]],
+        qa_rows: Iterable[dict[str, Any]] = (),
+    ) -> str:
+        """Write classified posts sheet and QA review sheet atomically."""
+
+        def populate(wb: openpyxl.Workbook) -> None:
+            _append_sheet_rows(
+                wb, self.main_sheet, columns, rows, self.fail_on_cell_overflow
+            )
+            _append_sheet_rows(
+                wb, self.qa_sheet, columns, qa_rows, self.fail_on_cell_overflow
+            )
+
+        return _write_workbook_atomic(self.output_path, populate)
