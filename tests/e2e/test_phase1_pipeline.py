@@ -158,7 +158,7 @@ class TestPhase1EndToEnd(unittest.TestCase):
                 self.assertEqual(len(noise_rows), 2)  # header + 1 noise post (104)
                 self.assertEqual(noise_rows[1][0], 3)  # Group_ID == 3
                 self.assertEqual(noise_rows[1][2], "104")  # Post ID
-                self.assertEqual(noise_rows[1][10], "excluded_ms_phrase_only")  # noise_reason
+                self.assertEqual(noise_rows[1][10], "excluded_domain_phrase_only")  # noise_reason
             finally:
                 wb.close()
 

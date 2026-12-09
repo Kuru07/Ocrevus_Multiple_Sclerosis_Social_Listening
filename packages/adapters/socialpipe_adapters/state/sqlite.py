@@ -22,10 +22,96 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _unique_payload(post: Post) -> dict[str, Any]:
+def _unique_payload(
+    post: Post, unique_columns: tuple[str, ...] = ()
+_DEFAULT_UNIQUE_COLUMNS: tuple[str, ...] = (
+    "Post ID",
+    "SenderUserId",
+    "SenderScreenName",
+    "SenderProfileLink",
+    "Sender Followers Count",
+    "SenderInfluencerScore",
+    "SenderAge",
+    "SenderGender",
+    "Message",
+    "CreatedTime",
+    "CountryCode",
+    "Sentiment",
+    "Entity Bucket",
+    "Drug Mentions",
+    "Year-Month",
+    "Speaker_Voice",
+    "Brand_Sentiment",
+    "Competitor_Sentiment",
+    "Domain_Sentiment",
+    "topics",
+    "theme",
+    "justification",
+)
+
+_DEFAULT_NOISE_COLUMNS: tuple[str, ...] = (
+    "Group_ID",
+    "source_row",
+    "Post ID",
+    "UniversalMessageId",
+    "SenderUserId",
+    "SenderScreenName",
+    "Message",
+    "CreatedTime",
+    "CountryCode",
+    "Year-Month",
+    "noise_reason",
+)
+
+_DEFAULT_DUPLICATE_COLUMNS: tuple[str, ...] = (
+    "Group_ID",
+    "Post ID",
+    "UniversalMessageId",
+    "SenderUserId",
+    "SenderScreenName",
+    "Message",
+    "CreatedTime",
+    "CountryCode",
+    "Year-Month",
+)
+
+
+def _lookup_dynamic_value(post: Post, col: str, base: dict[str, Any]) -> Any:
+    """Resolve `col` dynamically from Post metadata, entity sentiments, LLM outputs, or raw_row."""
+    if col in base:
+        return base[col]
+    col_lower = col.strip().lower()
+    if col_lower.endswith("_sentiment") and post.entity_sentiments:
+        return post.entity_sentiments.get(col_lower)
+    if post.llm_outputs:
+        if col in post.llm_outputs:
+            val = post.llm_outputs[col]
+            return ", ".join(str(x) for x in val) if isinstance(val, list) else val
+        col_snake = col_lower.replace(" ", "_").replace("-", "_")
+        for k, val in post.llm_outputs.items():
+            k_norm = str(k).strip().lower()
+            if k_norm == col_lower or k_norm == col_snake:
+                return ", ".join(str(x) for x in val) if isinstance(val, list) else val
+    return post.raw_row.get(col)
+
+
+def _project_post_payload(
+    post: Post,
+    columns: tuple[str, ...],
+    default_columns: tuple[str, ...],
+    *,
+    group_id: int | None = None,
+    exclude: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Build Phase 1 metadata payload for Unique Posts (Phase 2 fields remain None)."""
-    return {
+    """Project `post` metadata, LLM outputs, and raw_row into a dynamic stage payload."""
+    drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
+    base: dict[str, Any] = {
+        "Group_ID": group_id if group_id is not None else post.group_id,
+        "Repeated_Count": post.repeated_count,
+        "source_row": post.source_row,
         "Post ID": post.post_id,
+        "UniversalMessageId": post.universal_message_id,
         "SenderUserId": post.sender_user_id,
         "SenderScreenName": post.sender_screen_name,
         "SenderProfileLink": post.sender_profile_link,
@@ -34,19 +120,43 @@ def _unique_payload(post: Post) -> dict[str, Any]:
         "SenderAge": post.sender_age,
         "SenderGender": post.sender_gender,
         "Message": post.clean_text,
+        "Message": post.clean_text or post.raw_text,
         "CreatedTime": post.created_time,
         "CountryCode": post.country_code,
+        "Year-Month": post.year_month,
         "Sentiment": post.sentiment or None,
         "Entity Bucket": post.entity_bucket or None,
         "Drug Mentions": ", ".join(post.pre_drugs) if post.pre_drugs else None,
         "Year-Month": post.year_month,
         "Speaker_Voice": None,
-        "Ocrevus_Sentiment": None,
-        "Competitor_Sentiment": None,
-        "MS_Sentiment": None,
         "topics": None,
         "theme": None,
         "justification": None,
+        "Drug Mentions": ", ".join(drugs) if drugs else None,
+        "Speaker_Voice": post.speaker_voice or None,
+        "topics": post.primary_topic or None,
+        "theme": post.theme or None,
+        "justification": post.reason or post.noise_reason or None,
+        "noise_reason": post.noise_reason,
+    }
+    if not unique_columns:
+        base.update(
+            {
+                "Ocrevus_Sentiment": None,
+                "Competitor_Sentiment": None,
+                "MS_Sentiment": None,
+            }
+        )
+        return base
+
+    target_cols = columns if columns else default_columns
+    return {
+        col: base.get(col, post.raw_row.get(col))
+        for col in unique_columns
+        if col not in ("Group_ID", "Repeated_Count")
+        col: _lookup_dynamic_value(post, col, base)
+        for col in target_cols
+        if col not in exclude
     }
 
 
@@ -65,6 +175,16 @@ def _noise_payload(post: Post, group_id: int) -> dict[str, Any]:
         "Year-Month": post.year_month,
         "noise_reason": post.noise_reason,
     }
+def _unique_payload(
+    post: Post, unique_columns: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Build dynamic metadata payload for Unique Posts."""
+    return _project_post_payload(
+        post,
+        unique_columns,
+        _DEFAULT_UNIQUE_COLUMNS,
+        exclude=("Group_ID", "Repeated_Count"),
+    )
 
 
 def _duplicate_payload(post: Post, group_id: int) -> dict[str, Any]:
@@ -80,6 +200,22 @@ def _duplicate_payload(post: Post, group_id: int) -> dict[str, Any]:
         "CountryCode": post.country_code,
         "Year-Month": post.year_month,
     }
+def _noise_payload(
+    post: Post, group_id: int, noise_columns: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Build dynamic metadata payload for Noise Posts."""
+    return _project_post_payload(
+        post, noise_columns, _DEFAULT_NOISE_COLUMNS, group_id=group_id
+    )
+
+
+def _duplicate_payload(
+    post: Post, group_id: int, duplicate_columns: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Build dynamic metadata payload for Duplicate Posts."""
+    return _project_post_payload(
+        post, duplicate_columns, _DEFAULT_DUPLICATE_COLUMNS, group_id=group_id
+    )
 
 
 class SqliteStateStore:
@@ -171,7 +307,7 @@ class SqliteStateStore:
                 dedup_key TEXT NOT NULL,
                 model TEXT NOT NULL,
                 prompt_hash TEXT NOT NULL,
-                is_ms_related INTEGER NOT NULL,
+                is_relevant INTEGER NOT NULL,
                 speaker_voice TEXT NOT NULL DEFAULT '',
                 primary_topic TEXT NOT NULL DEFAULT '',
                 sentiment TEXT NOT NULL DEFAULT '',
@@ -180,6 +316,7 @@ class SqliteStateStore:
                 confidence REAL,
                 reason TEXT NOT NULL DEFAULT '',
                 theme TEXT NOT NULL DEFAULT '',
+                llm_outputs_json TEXT NOT NULL DEFAULT '{}',
                 validation_issues_json TEXT NOT NULL DEFAULT '[]',
                 qa_status TEXT NOT NULL DEFAULT '',
                 needs_review INTEGER NOT NULL DEFAULT 0,
@@ -190,6 +327,18 @@ class SqliteStateStore:
                 ON classification_cache (dedup_key);
             """
         )
+        cols = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(classification_cache)").fetchall()
+        }
+        if "is_ms_related" in cols and "is_relevant" not in cols:
+            self.conn.execute(
+                "ALTER TABLE classification_cache RENAME COLUMN is_ms_related TO is_relevant"
+            )
+        if "llm_outputs_json" not in cols:
+            self.conn.execute(
+                "ALTER TABLE classification_cache ADD COLUMN llm_outputs_json TEXT NOT NULL DEFAULT '{}'"
+            )
 
     def init_or_validate_run(self, ctx: RunContext) -> int:
         """Initialize a new run or validate an existing run for safe resume."""
@@ -290,7 +439,11 @@ class SqliteStateStore:
                         (
                             ctx.run_id,
                             gid,
-                            json.dumps(_unique_payload(post), ensure_ascii=False, default=str),
+                            json.dumps(
+                                _unique_payload(post, ctx.unique_columns),
+                                ensure_ascii=False,
+                                default=str,
+                            ),
                         ),
                     )
                 else:
@@ -316,6 +469,9 @@ class SqliteStateStore:
                             gid,
                             json.dumps(
                                 _duplicate_payload(post, gid), ensure_ascii=False, default=str
+                                _duplicate_payload(post, gid, ctx.duplicate_columns),
+                                ensure_ascii=False,
+                                default=str,
                             ),
                         ),
                     )
@@ -331,6 +487,9 @@ class SqliteStateStore:
                             gid,
                             json.dumps(
                                 _noise_payload(post, gid), ensure_ascii=False, default=str
+                                _noise_payload(post, gid, ctx.noise_columns),
+                                ensure_ascii=False,
+                                default=str,
                             ),
                         ),
                     )
@@ -495,7 +654,7 @@ class SqliteStateStore:
                     dedup_key=str(row["dedup_key"]),
                     model=str(row["model"]),
                     prompt_hash=str(row["prompt_hash"]),
-                    is_ms_related=bool(row["is_ms_related"]),
+                    is_relevant=bool(row["is_relevant"]),
                     speaker_voice=str(row["speaker_voice"] or ""),
                     primary_topic=str(row["primary_topic"] or ""),
                     sentiment=str(row["sentiment"] or ""),
@@ -512,6 +671,9 @@ class SqliteStateStore:
                     ),
                     reason=str(row["reason"] or ""),
                     theme=str(row["theme"] or ""),
+                    llm_outputs=json.loads(
+                        row["llm_outputs_json"] or "{}"
+                    ),
                     validation_issues=json.loads(
                         row["validation_issues_json"] or "[]"
                     ),
@@ -531,13 +693,15 @@ class SqliteStateStore:
                 """
                 INSERT INTO classification_cache (
                     cache_key, dedup_key, model, prompt_hash,
-                    is_ms_related, speaker_voice, primary_topic, sentiment,
+                    is_relevant, speaker_voice, primary_topic, sentiment,
                     entity_sentiments_json, drugs_mentioned_json, confidence,
                     reason, theme, validation_issues_json, qa_status,
+                    reason, theme, llm_outputs_json, validation_issues_json, qa_status,
                     needs_review, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
-                    is_ms_related = excluded.is_ms_related,
+                    is_relevant = excluded.is_relevant,
                     speaker_voice = excluded.speaker_voice,
                     primary_topic = excluded.primary_topic,
                     sentiment = excluded.sentiment,
@@ -546,6 +710,7 @@ class SqliteStateStore:
                     confidence = excluded.confidence,
                     reason = excluded.reason,
                     theme = excluded.theme,
+                    llm_outputs_json = excluded.llm_outputs_json,
                     validation_issues_json = excluded.validation_issues_json,
                     qa_status = excluded.qa_status,
                     needs_review = excluded.needs_review,
@@ -557,7 +722,7 @@ class SqliteStateStore:
                         rec.dedup_key,
                         rec.model,
                         rec.prompt_hash,
-                        1 if rec.is_ms_related else 0,
+                        1 if rec.is_relevant else 0,
                         rec.speaker_voice,
                         rec.primary_topic,
                         rec.sentiment,
@@ -566,6 +731,7 @@ class SqliteStateStore:
                         rec.confidence,
                         rec.reason,
                         rec.theme,
+                        json.dumps(rec.llm_outputs, ensure_ascii=False),
                         json.dumps(rec.validation_issues, ensure_ascii=False),
                         rec.qa_status,
                         1 if rec.needs_review else 0,

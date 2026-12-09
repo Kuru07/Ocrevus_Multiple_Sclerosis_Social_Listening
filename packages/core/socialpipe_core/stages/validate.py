@@ -9,7 +9,7 @@ def _has_llm_output(post: Post) -> bool:
     """Return True when a post has LLM output (via send_to_llm or classify_all)."""
     return bool(
         post.send_to_llm
-        or post.is_ms_related
+        or post.is_relevant
         or post.primary_topic not in (None, "")
         or post.confidence is not None
         or post.reason
@@ -18,7 +18,7 @@ def _has_llm_output(post: Post) -> bool:
 
 
 class AllowedValuesRule(Rule):
-    """Checks that speaker, sentiment, topic, and drug names are in allowed lists."""
+    """Checks that speaker, sentiment, topic, and entity names are in allowed lists."""
 
     def __init__(
         self,
@@ -26,13 +26,27 @@ class AllowedValuesRule(Rule):
         allowed_speakers: set[str],
         allowed_sentiments: set[str],
         allowed_drugs: set[str],
-        non_ms_label: str = "Non-MS / Noise",
+        non_ms_label: str = "Non-Domain / Noise",
+        *,
+        non_relevant_label: str | None = None,
+        entity_not_mentioned_label: str = "Not Mentioned",
     ) -> None:
         self.allowed_topics = allowed_topics
         self.allowed_speakers = allowed_speakers
         self.allowed_sentiments = allowed_sentiments
         self.allowed_drugs = allowed_drugs
-        self.non_ms_label = non_ms_label
+        self.non_relevant_label = (
+            non_relevant_label if non_relevant_label is not None else non_ms_label
+        )
+        self.entity_not_mentioned_label = entity_not_mentioned_label
+        self.allowed_entity_sentiments = set(allowed_sentiments)
+        if entity_not_mentioned_label:
+            self.allowed_entity_sentiments.add(entity_not_mentioned_label)
+
+    @property
+    def non_ms_label(self) -> str:
+        """Backward-compatible alias for non_relevant_label."""
+        return self.non_relevant_label
 
     @classmethod
     def from_yaml(
@@ -74,19 +88,27 @@ class AllowedValuesRule(Rule):
         else:
             allowed_drugs = set(data.get("canonical_drugs", []))
 
-        non_ms_label = str(data.get("non_ms_topic_label", "Non-MS / Noise"))
+        non_relevant_label = str(
+            data.get("non_relevant_topic_label")
+            or data.get("non_ms_topic_label")
+            or "Non-Domain / Noise"
+        )
+        entity_not_mentioned_label = str(
+            data.get("entity_sentiment_not_mentioned_value") or "Not Mentioned"
+        )
 
         return cls(
             allowed_topics=allowed_topics,
             allowed_speakers=allowed_speakers,
             allowed_sentiments=allowed_sentiments,
             allowed_drugs=allowed_drugs,
-            non_ms_label=non_ms_label,
+            non_relevant_label=non_relevant_label,
+            entity_not_mentioned_label=entity_not_mentioned_label,
         )
 
     def check(self, post: Post) -> list[str]:
         """Return errors for any field value outside the allowed taxonomy."""
-        if not _has_llm_output(post) or not post.is_ms_related:
+        if not _has_llm_output(post) or not post.is_relevant:
             return []
 
         errors: list[str] = []
@@ -96,7 +118,7 @@ class AllowedValuesRule(Rule):
 
         if post.entity_sentiments:
             for target_key, target_val in post.entity_sentiments.items():
-                if target_val and target_val not in self.allowed_sentiments:
+                if target_val and target_val not in self.allowed_entity_sentiments:
                     errors.append(f"invalid {target_key}: {target_val}")
         elif post.sentiment not in self.allowed_sentiments:
             errors.append(f"invalid sentiment: {post.sentiment}")
@@ -117,44 +139,75 @@ class AllowedValuesRule(Rule):
         return errors
 
 
-class MsRelevanceRule(Rule):
-    """Checks consistency between post.is_ms_related and prompt_v2 output fields."""
+class RelevanceContractRule(Rule):
+    """Checks consistency between post.is_relevant and LLM classification fields."""
 
-    def __init__(self, noise_labels: set | None = None) -> None:
+    def __init__(
+        self,
+        noise_labels: set | None = None,
+        reason_prefix: str = "Not MS-related",
+    ) -> None:
         if noise_labels is None:
-            self.noise_labels = {"", None, "Non-MS / Noise", "Noise"}
+            self.noise_labels = {"", None, "Non-Domain / Noise", "Non-MS / Noise", "Noise"}
         else:
             self.noise_labels = noise_labels
+        self.reason_prefix = reason_prefix.strip() or "Not domain-related"
+
+    @classmethod
+    def from_yaml(cls, taxonomy_path: str | Path) -> "RelevanceContractRule":
+        """Load non-relevant topic label and reason prefix from taxonomy.yaml."""
+        data = yaml.safe_load(Path(taxonomy_path).read_text(encoding="utf-8")) or {}
+        non_rel_topic = str(
+            data.get("non_relevant_topic_label")
+            or data.get("non_ms_topic_label")
+            or "Non-Domain / Noise"
+        )
+        prefix = str(data.get("non_relevant_reason_prefix") or "Not MS-related")
+        return cls(
+            noise_labels={"", None, non_rel_topic, "Noise"},
+            reason_prefix=prefix,
+        )
 
     def check(self, post: Post) -> list[str]:
-        """Verify non-MS posts leave classification fields blank and MS posts fill topic."""
+        """Verify non-relevant posts leave fields blank and relevant posts fill topic."""
         if not _has_llm_output(post):
             return []
 
         errors: list[str] = []
-        reason_is_not_ms = post.reason.strip().lower().startswith("not ms-related")
+        reason_lower = post.reason.strip().lower()
+        prefix_lower = self.reason_prefix.lower()
+        reason_is_non_relevant = reason_lower.startswith(prefix_lower) or (
+            reason_lower.startswith("not domain-related")
+        )
 
-        if not post.is_ms_related:
+        if not post.is_relevant:
             if post.speaker_voice not in (None, ""):
-                errors.append("Not MS-related post must have blank speaker_voice")
+                errors.append("Non-relevant post must have blank speaker_voice")
             if post.primary_topic not in self.noise_labels:
-                errors.append("Not MS-related post must have blank or Non-MS primary_topic")
+                errors.append("Non-relevant post must have blank or noise primary_topic")
             if post.sentiment not in (None, ""):
-                errors.append("Not MS-related post must have blank sentiment")
+                errors.append("Non-relevant post must have blank sentiment")
             if any(v not in (None, "") for v in post.entity_sentiments.values()):
-                errors.append("Not MS-related post must have blank entity_sentiments")
+                errors.append("Non-relevant post must have blank entity_sentiments")
             if post.confidence is not None:
-                errors.append("Not MS-related post must have confidence=None")
-            if post.reason and not reason_is_not_ms:
-                errors.append("Not MS-related post reason must start with 'Not MS-related.'")
+                errors.append("Non-relevant post must have confidence=None")
+            if post.reason and not reason_is_non_relevant:
+                errors.append(
+                    f"Non-relevant post reason must start with '{self.reason_prefix}.'"
+                )
             return errors
 
         if post.primary_topic in self.noise_labels:
-            errors.append("MS-related post must have a valid primary_topic")
-        if reason_is_not_ms:
-            errors.append("MS-related post cannot have a 'Not MS-related.' reason")
+            errors.append("Relevant post must have a valid primary_topic")
+        if reason_is_non_relevant:
+            errors.append(
+                f"Relevant post cannot have a '{self.reason_prefix}.' reason"
+            )
 
         return errors
+
+
+MsRelevanceRule = RelevanceContractRule
 
 
 class PreDrugMismatchRule(Rule):

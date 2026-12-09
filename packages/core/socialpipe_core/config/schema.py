@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class TextResolutionConfig(BaseModel):
@@ -21,6 +21,7 @@ class FieldMapConfig(BaseModel):
     text_resolution: TextResolutionConfig = Field(default_factory=TextResolutionConfig)
     source_columns: dict[str, str]
     required_source_columns: list[str] = Field(default_factory=list)
+    llm_field_map: dict[str, str] = Field(default_factory=dict)
     unique_posts_columns: list[str]
     duplicate_posts_columns: list[str]
     noise_posts_columns: list[str] = Field(
@@ -103,14 +104,17 @@ class PipelineConfig(BaseModel):
     phase2: Phase2Settings = Field(default_factory=Phase2Settings)
 
 
-class MSDetectionConfig(BaseModel):
-    """MS relevance detection rules."""
+class DomainDetectionConfig(BaseModel):
+    """Domain relevance detection rules."""
 
     strong_terms: list[str] = Field(default_factory=list)
-    hashtag_prefix: str = "#MS"
-    standalone_uppercase_token: str = "MS"
+    hashtag_prefix: str = "#Domain"
+    standalone_uppercase_token: str = ""
     exclusions: list[str] = Field(default_factory=list)
     weak_terms: list[str] = Field(default_factory=list)
+
+
+MSDetectionConfig = DomainDetectionConfig
 
 
 class SentimentLexiconConfig(BaseModel):
@@ -122,35 +126,94 @@ class SentimentLexiconConfig(BaseModel):
 
 
 class DictionaryConfig(BaseModel):
-    """Drug dictionary, slang hints, MS detection, and sentiment lexicon."""
+    """Entity dictionary, slang hints, domain detection, and sentiment lexicon."""
 
     version: int = 1
     drugs: dict[str, list[str]] = Field(default_factory=dict)
     slang_hints: list[str] = Field(default_factory=list)
-    ms_detection: MSDetectionConfig = Field(default_factory=MSDetectionConfig)
+    domain_detection: DomainDetectionConfig = Field(
+        default_factory=DomainDetectionConfig,
+        validation_alias=AliasChoices("domain_detection", "ms_detection"),
+    )
     sentiment_lexicon: SentimentLexiconConfig = Field(default_factory=SentimentLexiconConfig)
+
+    @property
+    def ms_detection(self) -> DomainDetectionConfig:
+        return self.domain_detection
 
 
 class RoutingBucketsConfig(BaseModel):
     """Canonical Entity Bucket labels."""
 
-    ocrevus_only: str = "Ocrevus Only"
-    ocrevus_vs_competitor: str = "Ocrevus vs. Competitor"
+    brand_only: str = Field(
+        default="Brand Only",
+        validation_alias=AliasChoices("brand_only", "ocrevus_only"),
+    )
+    brand_vs_competitor: str = Field(
+        default="Brand vs. Competitor",
+        validation_alias=AliasChoices("brand_vs_competitor", "ocrevus_vs_competitor"),
+    )
     competitor_only: str = "Competitor Only"
-    general_ms: str = "General MS (No Drug)"
+    general_domain: str = Field(
+        default="General Domain (No Brand)",
+        validation_alias=AliasChoices("general_domain", "general_ms"),
+    )
     noise: str = "Noise"
+
+    @property
+    def ocrevus_only(self) -> str:
+        return self.brand_only
+
+    @property
+    def ocrevus_vs_competitor(self) -> str:
+        return self.brand_vs_competitor
+
+    @property
+    def general_ms(self) -> str:
+        return self.general_domain
 
 
 class RoutingConfig(BaseModel):
     """Entity Bucket routing configuration."""
 
     version: int = 1
-    primary_brand: str = "Ocrevus"
+    primary_brand: str = "PrimaryBrand"
+    domain_label: str = "Domain"
     buckets: RoutingBucketsConfig = Field(default_factory=RoutingBucketsConfig)
 
 
+class TaxonomyTopicConfig(BaseModel):
+    """Single topic entry in taxonomy.yaml."""
+
+    id: int
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+
+
+class TaxonomyConfig(BaseModel):
+    """Classification taxonomy and non-relevant label contract."""
+
+    version: int = 1
+    domain_name: str = "Domain"
+    topics: list[TaxonomyTopicConfig] = Field(default_factory=list)
+    non_relevant_topic_label: str = Field(
+        default="Non-Domain / Noise",
+        validation_alias=AliasChoices("non_relevant_topic_label", "non_ms_topic_label"),
+    )
+    non_relevant_reason_prefix: str = "Not domain-related"
+    default_domain_sentiment_key: str = "domain_sentiment"
+    speaker_voices: list[str] = Field(default_factory=list)
+    sentiments: list[str] = Field(default_factory=list)
+
+
+class QAConfig(BaseModel):
+    """QA policy configuration loaded from qa.yaml."""
+
+    confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+
+
 class PackConfig(BaseModel):
-    """Validated bundle of Phase 1 pack configurations and deterministic hashes."""
+    """Validated bundle of pack configurations and deterministic hashes."""
 
     pack_id: str
     pack_version: str
@@ -159,3 +222,5 @@ class PackConfig(BaseModel):
     fieldmap: FieldMapConfig
     dictionary: DictionaryConfig
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    taxonomy: TaxonomyConfig = Field(default_factory=TaxonomyConfig)
+    qa: QAConfig = Field(default_factory=QAConfig)

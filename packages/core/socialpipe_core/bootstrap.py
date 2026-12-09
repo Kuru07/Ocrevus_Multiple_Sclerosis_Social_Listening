@@ -79,6 +79,9 @@ def run_phase1_etl(
         output_file=str(out_path),
         batch_size=effective_batch_size,
         resume=resume,
+        unique_columns=tuple(pack.fieldmap.unique_posts_columns),
+        duplicate_columns=tuple(pack.fieldmap.duplicate_posts_columns),
+        noise_columns=tuple(pack.fieldmap.noise_posts_columns),
     )
 
     try:
@@ -110,31 +113,38 @@ def _str_val(val: Any) -> str:
     return "" if val is None else str(val)
 
 
-def _post_from_unique_row(row_num: int, data: dict[str, Any], noise_label: str) -> Post:
+def _post_from_unique_row(
+    row_num: int,
+    data: dict[str, Any],
+    pack: PackConfig,
+) -> Post:
     """Hydrate a Post directly from a Phase 1 `Unique Posts` sheet row."""
-    msg = _str_val(data.get("Message"))
+    sc = pack.fieldmap.source_columns
+    post_id_col = sc.get("post_id", "Post ID")
+    msg_col = pack.fieldmap.text_resolution.fallback_columns[0]
+    msg = _str_val(data.get(msg_col) if msg_col in data else data.get("Message"))
     raw_drugs = _str_val(data.get("Drug Mentions"))
     pre_drugs = [d.strip() for d in raw_drugs.split(",") if d.strip()] if raw_drugs else []
     bucket = _str_val(data.get("Entity Bucket")).strip()
-    is_rule_noise = bucket == noise_label
+    is_rule_noise = bucket == pack.routing.buckets.noise
     return Post(
         source_row=row_num,
-        post_id=_str_val(data.get("Post ID")),
+        post_id=_str_val(data.get(post_id_col) if post_id_col in data else data.get("Post ID")),
         raw_text=msg,
         clean_text=msg,
         raw_row=data,
-        sender_user_id=_str_val(data.get("SenderUserId")),
-        sender_screen_name=_str_val(data.get("SenderScreenName")),
-        sender_profile_link=_str_val(data.get("SenderProfileLink")),
-        sender_followers_count=data.get("Sender Followers Count", ""),
-        sender_influencer_score=data.get("SenderInfluencerScore", ""),
-        sender_age=data.get("SenderAge", ""),
-        sender_gender=_str_val(data.get("SenderGender")),
-        created_time=_str_val(data.get("CreatedTime")),
-        country_code=_str_val(data.get("CountryCode")),
+        sender_user_id=_str_val(data.get(sc.get("sender_user_id", "SenderUserId"))),
+        sender_screen_name=_str_val(data.get(sc.get("sender_screen_name", "SenderScreenName"))),
+        sender_profile_link=_str_val(data.get(sc.get("sender_profile_link", "SenderProfileLink"))),
+        sender_followers_count=data.get(sc.get("sender_followers_count", "Sender Followers Count"), ""),
+        sender_influencer_score=data.get(sc.get("sender_influencer_score", "SenderInfluencerScore"), ""),
+        sender_age=data.get(sc.get("sender_age", "SenderAge"), ""),
+        sender_gender=_str_val(data.get(sc.get("sender_gender", "SenderGender"))),
+        created_time=_str_val(data.get(sc.get("created_time", "CreatedTime"))),
+        country_code=_str_val(data.get(sc.get("country_code", "CountryCode"))),
         year_month=_str_val(data.get("Year-Month")),
         pre_drugs=pre_drugs,
-        ms_matched=not is_rule_noise,
+        domain_matched=not is_rule_noise,
         send_to_llm=not is_rule_noise,
         noise_reason="phase1_rule_noise" if is_rule_noise else "",
         entity_bucket=bucket,
@@ -151,7 +161,7 @@ def _load_posts_for_phase2(
     sheet_name: str | None = None,
     max_posts: int | None = None,
 ) -> list[Post]:
-    """Load posts from Phase 1 `Unique Posts`, raw Sprinklr export, or 3-column sheet."""
+    """Load posts from Phase 1 `Unique Posts`, raw export, or minimal sheet."""
     target_sheet = sheet_name or "Unique Posts"
     source = create_source(input_path, sheet_name=target_sheet)
     headers = source.get_headers()
@@ -159,6 +169,9 @@ def _load_posts_for_phase2(
     is_phase1_unique = "Entity Bucket" in header_set and "Drug Mentions" in header_set
     has_full_fieldmap = all(col in header_set for col in pack.fieldmap.required_source_columns)
 
+    sc = pack.fieldmap.source_columns
+    post_id_col = sc.get("post_id", "Post ID")
+    text_col = pack.fieldmap.text_resolution.fallback_columns[0]
     mapper = FieldMapper(pack.fieldmap) if (not is_phase1_unique and has_full_fieldmap) else None
     posts: list[Post] = []
     batch_sz = min(max_posts, 1000) if max_posts else 1000
@@ -166,19 +179,15 @@ def _load_posts_for_phase2(
     for _, records in source.iter_batches(batch_size=batch_sz, skip_batches=0):
         for rec in records:
             if is_phase1_unique:
-                posts.append(
-                    _post_from_unique_row(
-                        rec.row_number, rec.data, pack.routing.buckets.noise
-                    )
-                )
+                posts.append(_post_from_unique_row(rec.row_number, rec.data, pack))
             elif mapper is not None:
                 posts.append(mapper.map_record(rec))
             else:
-                msg = _str_val(rec.data.get("Message"))
+                msg = _str_val(rec.data.get(text_col) if text_col in rec.data else rec.data.get("Message"))
                 posts.append(
                     Post(
                         source_row=rec.row_number,
-                        post_id=_str_val(rec.data.get("Post ID")),
+                        post_id=_str_val(rec.data.get(post_id_col) if post_id_col in rec.data else rec.data.get("Post ID")),
                         raw_text=msg,
                         raw_row=rec.data,
                         group_id=_safe_int(rec.data.get("Group_ID")),
@@ -238,7 +247,9 @@ def run_phase2_classify(
     posts = _load_posts_for_phase2(
         pack, input_path, sheet_name=sheet_name, max_posts=max_posts
     )
-    prompt_provider = PromptTemplateProvider.from_file(pack_root / p2.prompt_file)
+    prompt_provider = PromptTemplateProvider.from_file(
+        pack_root / p2.prompt_file, pack=pack
+    )
     taxonomy_path = pack_root / p2.taxonomy_file
 
     if llm_client is None:

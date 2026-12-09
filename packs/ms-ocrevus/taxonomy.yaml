@@ -1,4 +1,7 @@
 version: 1
+domain_name: Multiple Sclerosis
+non_relevant_reason_prefix: Not MS-related
+default_domain_sentiment_key: ms_sentiment
 
 topics:
   - id: 1

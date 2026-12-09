@@ -250,7 +250,7 @@ class TestPhase2EndToEnd:
         assert by_id["4"]["Entity Bucket"] == "Ocrevus vs. Competitor"
         assert by_id["4"]["topics"] == "4. Switching & Competitor Comparison"
         assert by_id["5"]["Entity Bucket"] == "Noise"
-        assert by_id["5"]["QA_Status"] == "not_ms_related"
+        assert by_id["5"]["QA_Status"] == "not_relevant"
         assert by_id["6"]["Needs_Review"] is True
         assert by_id["6"]["QA_Status"] == "needs_review"
 

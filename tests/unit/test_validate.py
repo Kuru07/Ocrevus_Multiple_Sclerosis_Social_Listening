@@ -70,7 +70,7 @@ def test_valid_posts_with_prompt_v2_topics_pass(
         raw_text="Rt x.com/amalyapharma/s...",
         group_id=17074,
         send_to_llm=True,
-        is_ms_related=True,
+        is_relevant=True,
         pre_drugs=["Ocrevus"],
         speaker_voice="Unknown",
         primary_topic=topic_name,
@@ -88,7 +88,7 @@ def test_not_ms_related_prompt_v2_output_passes(
     post = make_post(
         post_id="99",
         send_to_llm=True,
-        is_ms_related=False,
+        is_relevant=False,
         speaker_voice="",
         primary_topic="",
         sentiment="",
@@ -105,7 +105,7 @@ def test_allowed_values_catches_bad_labels_and_blank_sentiment(
     post = make_post(
         post_id="1",
         send_to_llm=True,
-        is_ms_related=True,
+        is_relevant=True,
         drugs_mentioned=["Ocrevus", "FakeDrug"],
         speaker_voice="Alien",
         primary_topic=99,
@@ -121,7 +121,7 @@ def test_ms_relevance_rule_enforces_prompt_v2_contract() -> None:
     bad_non_ms = make_post(
         post_id="1",
         send_to_llm=True,
-        is_ms_related=False,
+        is_relevant=False,
         speaker_voice="Unknown",
         primary_topic="Awareness & Community",
         sentiment="Neutral",
@@ -133,7 +133,7 @@ def test_ms_relevance_rule_enforces_prompt_v2_contract() -> None:
     bad_non_ms_reason = make_post(
         post_id="2",
         send_to_llm=True,
-        is_ms_related=False,
+        is_relevant=False,
         speaker_voice="",
         primary_topic="",
         sentiment="",
@@ -145,7 +145,7 @@ def test_ms_relevance_rule_enforces_prompt_v2_contract() -> None:
     bad_ms_blank_topic = make_post(
         post_id="3",
         send_to_llm=True,
-        is_ms_related=True,
+        is_relevant=True,
         primary_topic="",
         reason="Evidence: 'Ocrevus works'. Primary topic: Efficacy.",
     )
@@ -154,7 +154,7 @@ def test_ms_relevance_rule_enforces_prompt_v2_contract() -> None:
     good_ms = make_post(
         post_id="4",
         send_to_llm=True,
-        is_ms_related=True,
+        is_relevant=True,
         primary_topic="Misconceptions",
         reason="Evidence: 'ivermectin cures MS'. Primary topic: Misconceptions.",
     )

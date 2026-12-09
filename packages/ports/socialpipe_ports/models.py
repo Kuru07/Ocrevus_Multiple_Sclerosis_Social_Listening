@@ -39,7 +39,7 @@ class Post:
     year_month: str = ""
     clean_text: str = ""
     pre_drugs: list[str] = field(default_factory=list)
-    ms_matched: bool = False
+    domain_matched: bool = False
     context_hints: list[str] = field(default_factory=list)
     send_to_llm: bool = False
     noise_reason: str = ""
@@ -51,18 +51,35 @@ class Post:
     repeated_count: int = 1
 
     # --- Phase 2: LLM classification, validation & QA ---
-    is_ms_related: bool = False
+    is_relevant: bool = False
     drugs_mentioned: list[str] = field(default_factory=list)
     speaker_voice: str | None = None
     primary_topic: str | int | None = None
     theme: str | None = None
     confidence: float | None = None
     reason: str = ""
+    llm_outputs: dict[str, Any] = field(default_factory=dict)
     validation_issues: list[str] = field(default_factory=list)
     consolidated_theme: str | None = None
     theme_justification: str = ""
     needs_review: bool = False
     qa_status: str = ""
+
+    @property
+    def ms_matched(self) -> bool:
+        return self.domain_matched
+
+    @ms_matched.setter
+    def ms_matched(self, value: bool) -> None:
+        self.domain_matched = value
+
+    @property
+    def is_ms_related(self) -> bool:
+        return self.is_relevant
+
+    @is_ms_related.setter
+    def is_ms_related(self, value: bool) -> None:
+        self.is_relevant = value
 
 
 @dataclass(slots=True)
@@ -88,6 +105,9 @@ class RunContext:
     output_file: str
     batch_size: int = 1500
     resume: bool = False
+    unique_columns: tuple[str, ...] = ()
+    duplicate_columns: tuple[str, ...] = ()
+    noise_columns: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -112,7 +132,7 @@ class CachedClassification:
     dedup_key: str
     model: str
     prompt_hash: str
-    is_ms_related: bool
+    is_relevant: bool
     speaker_voice: str = ""
     primary_topic: str = ""
     sentiment: str = ""
@@ -121,9 +141,14 @@ class CachedClassification:
     confidence: float | None = None
     reason: str = ""
     theme: str = ""
+    llm_outputs: dict[str, Any] = field(default_factory=dict)
     validation_issues: list[str] = field(default_factory=list)
     qa_status: str = ""
     needs_review: bool = False
+
+    @property
+    def is_ms_related(self) -> bool:
+        return self.is_relevant
 
 
 @dataclass(slots=True)
@@ -146,9 +171,17 @@ class Phase2RunSummary:
     skipped_noise: int = 0
     cache_hits: int = 0
     llm_classified: int = 0
-    ms_related_count: int = 0
-    not_ms_count: int = 0
+    relevant_count: int = 0
+    not_relevant_count: int = 0
     qa_flagged_count: int = 0
     validation_issue_count: int = 0
     consolidated_theme_count: int = 0
     output_file: str = ""
+
+    @property
+    def ms_related_count(self) -> int:
+        return self.relevant_count
+
+    @property
+    def not_ms_count(self) -> int:
+        return self.not_relevant_count

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from socialpipe_core.bootstrap import run_phase1_etl, run_phase2_classify
+from socialpipe_core.config.contract_export import export_pack_contract
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional topic IDs to pass to sov-modelling",
     )
+
+    ec = sub.add_parser("export-contract", help="Export pack config contract JSON for frontend")
+    ec.add_argument("--pack", default="packs/ms-ocrevus", help="Path to pipeline pack directory")
+    ec.add_argument("--output", required=True, help="Path to output contract.json")
     return parser
 
 
@@ -103,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
             topic_numbers=args.topics,
         )
         print(json.dumps(dataclasses.asdict(summary), indent=2))
+        return 0
+
+    if args.command == "export-contract":
+        written = export_pack_contract(Path(args.pack), Path(args.output))
+        print(json.dumps({"contract_file": written}, indent=2))
         return 0
     return 1
 

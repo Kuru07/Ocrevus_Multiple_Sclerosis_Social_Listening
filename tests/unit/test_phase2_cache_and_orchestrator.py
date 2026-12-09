@@ -128,6 +128,79 @@ class TestEntitySentimentsAndPostprocess:
         assert post.entity_sentiments == {}
         assert post.sentiment == ""
 
+    def test_apply_llm_result_maps_plain_sentiment_to_default_domain_sentiment_key(
+        self,
+    ) -> None:
+        post = Post(
+            source_row=2,
+            post_id="7857",
+            raw_text="Among patients with multiple sclerosis treated long-term with ocrelizumab...",
+            raw_row={},
+            send_to_llm=True,
+        )
+        apply_llm_result(
+            post,
+            {
+                "speaker_voice": "Unknown",
+                "primary_topic": "Safety, Side Effects & Tolerability",
+                "sentiment": "Negative",
+                "ocrevus_sentiment": "Negative",
+                "competitor_sentiment": "Not Mentioned",
+                "confidence": 1.0,
+                "reason": "Evidence: 'interstitial lung disease developed'.",
+            },
+            default_sentiment_key="ms_sentiment",
+        )
+        assert post.is_relevant is True
+        assert post.sentiment == "Negative"
+        assert post.entity_sentiments == {
+            "ocrevus_sentiment": "Negative",
+            "competitor_sentiment": "Not Mentioned",
+            "ms_sentiment": "Negative",
+        }
+
+        allowed = AllowedValuesRule.from_yaml(
+            PACK_DIR / "taxonomy.yaml", PACK_DIR / "dictionary.yaml"
+        )
+        assert allowed.check(post) == []
+
+        row = post_to_classified_row(
+            post,
+            catalog=TopicCatalog.from_yaml(PACK_DIR / "taxonomy.yaml"),
+            extra_columns=(
+                "Ocrevus_Sentiment",
+                "Competitor_Sentiment",
+                "MS_Sentiment",
+            ),
+        )
+        assert row["Sentiment"] == "Negative"
+        assert row["Ocrevus_Sentiment"] == "Negative"
+        assert row["Competitor_Sentiment"] == "Not Mentioned"
+        assert row["MS_Sentiment"] == "Negative"
+
+        # Generic second domain check
+        generic_post = Post(
+            source_row=3,
+            post_id="99",
+            raw_text="OxyContin risk",
+            raw_row={},
+            send_to_llm=True,
+        )
+        apply_llm_result(
+            generic_post,
+            {
+                "speaker_voice": "Patient",
+                "primary_topic": "Safety",
+                "sentiment": "Negative",
+                "oxycontin_sentiment": "Negative",
+                "competitor_sentiment": "Not Mentioned",
+                "confidence": 0.9,
+                "reason": "Evidence: 'risk'.",
+            },
+            default_sentiment_key="opioid_sentiment",
+        )
+        assert generic_post.entity_sentiments["opioid_sentiment"] == "Negative"
+
     def test_run_classify_classify_all_sends_rule_noise_posts(self) -> None:
         posts = [
             Post(
@@ -166,7 +239,7 @@ class TestEntitySentimentsAndPostprocess:
             raw_text="text",
             raw_row={},
             send_to_llm=False,  # sent via classify_all=True
-            is_ms_related=True,
+            is_relevant=True,
             speaker_voice="Patient",
             primary_topic="Efficacy & Clinical Outcomes",
             entity_sentiments={"ocrevus_sentiment": "BogusValue"},
@@ -180,7 +253,7 @@ class TestEntitySentimentsAndPostprocess:
             raw_text="off topic",
             raw_row={},
             send_to_llm=False,
-            is_ms_related=False,
+            is_relevant=False,
             entity_sentiments={"ms_sentiment": "Neutral"},
             reason="Not MS-related. Financial.",
         )
@@ -191,8 +264,8 @@ class TestEntitySentimentsAndPostprocess:
         assert "invalid ocrevus_sentiment: BogusValue" in p_invalid.validation_issues
         assert p_invalid.needs_review is True
         assert p_invalid.qa_status == "needs_review"
-        assert "Not MS-related post must have blank entity_sentiments" in p_not_ms.validation_issues
-        assert p_not_ms.qa_status == "not_ms_related"
+        assert "Non-relevant post must have blank entity_sentiments" in p_not_ms.validation_issues
+        assert p_not_ms.qa_status == "not_relevant"
 
     def test_post_to_classified_row_no_sentiment_fallback_and_separate_themes(self) -> None:
         catalog = TopicCatalog.from_yaml(PACK_DIR / "taxonomy.yaml")
@@ -202,7 +275,7 @@ class TestEntitySentimentsAndPostprocess:
             raw_text="Ocrevus worked well",
             raw_row={},
             entity_bucket="Ocrevus Only",
-            is_ms_related=True,
+            is_relevant=True,
             primary_topic="Efficacy & Clinical Outcomes",
             sentiment="Positive",
             theme="Post-level theme",
@@ -214,9 +287,9 @@ class TestEntitySentimentsAndPostprocess:
         )
         row = post_to_classified_row(p_single, catalog=catalog)
         # Strictly NO fallback derivation from Entity Bucket + sentiment
-        assert row["Ocrevus_Sentiment"] is None
+        assert row["Brand_Sentiment"] is None
         assert row["Competitor_Sentiment"] is None
-        assert row["MS_Sentiment"] is None
+        assert row["Domain_Sentiment"] is None
         assert row["Sentiment"] == "Positive"
         assert row["theme"] == "Post-level theme"
         assert row["Consolidated Theme"] == "Cluster Consolidated Theme"
@@ -244,7 +317,7 @@ class TestSqliteClassificationCache:
                     dedup_key=f"dk_{i}",
                     model="gemini-3.5-flash-lite",
                     prompt_hash="ph1",
-                    is_ms_related=True,
+                    is_relevant=True,
                     speaker_voice="Patient",
                     primary_topic="Efficacy & Clinical Outcomes",
                     sentiment="Positive",

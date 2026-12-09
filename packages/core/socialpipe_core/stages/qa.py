@@ -9,7 +9,7 @@ def _was_classified(post: Post) -> bool:
     """Return True when a post went through LLM classification."""
     return bool(
         post.send_to_llm
-        or post.is_ms_related
+        or post.is_relevant
         or post.primary_topic not in (None, "")
         or post.confidence is not None
         or post.reason
@@ -18,7 +18,7 @@ def _was_classified(post: Post) -> bool:
 
 
 class ThresholdConfidencePolicy(ConfidencePolicy):
-    """Flags MS-related LLM posts whose confidence is missing or below threshold."""
+    """Flags domain-relevant LLM posts whose confidence is missing or below threshold."""
 
     def __init__(self, threshold: float = 0.6) -> None:
         self.threshold = threshold
@@ -32,14 +32,14 @@ class ThresholdConfidencePolicy(ConfidencePolicy):
         return cls(threshold=threshold)
 
     def needs_review(self, post: Post) -> bool:
-        """Return True when an MS-related post has missing or low LLM confidence.
+        """Return True when a relevant post has missing or low LLM confidence.
 
         NOTE: Confidence-only for now; soft validation_issues (such as
         evidence quote length warnings) do not trigger review yet.
-        Non-MS posts (is_ms_related=False) have confidence=None by design
+        Non-relevant posts (is_relevant=False) have confidence=None by design
         and do not trigger review.
         """
-        if not _was_classified(post) or not post.is_ms_related:
+        if not _was_classified(post) or not post.is_relevant:
             return False
 
         if post.confidence is None or post.confidence < self.threshold:
@@ -56,8 +56,8 @@ def run_qa(posts: list[Post], policy: ConfidencePolicy) -> list[Post]:
             post.qa_status = "needs_review"
         elif not _was_classified(post):
             post.qa_status = "auto_noise"
-        elif not post.is_ms_related:
-            post.qa_status = "not_ms_related"
+        elif not post.is_relevant:
+            post.qa_status = "not_relevant"
         else:
             post.qa_status = "approved"
     return posts

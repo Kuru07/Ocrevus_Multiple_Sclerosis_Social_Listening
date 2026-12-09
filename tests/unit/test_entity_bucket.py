@@ -39,12 +39,12 @@ def topic_catalog() -> TopicCatalog:
 def test_phase1_yaml_router_matches_protocol(routing_config: RoutingConfig) -> None:
     router: Router = YamlRouter(routing_config)
     assert callable(getattr(router, "route", None))
-    post = make_post(pre_drugs=["Ocrevus"], ms_matched=True)
+    post = make_post(pre_drugs=["Ocrevus"], domain_matched=True)
     assert router.route(post) == "Ocrevus Only"
 
 
 @pytest.mark.parametrize(
-    ("is_ms_related", "drugs_mentioned", "expected_bucket"),
+    ("is_relevant", "drugs_mentioned", "expected_bucket"),
     [
         (True, ["Ocrevus"], "Ocrevus Only"),
         (True, ["Ocrevus", "Kesimpta"], "Ocrevus vs. Competitor"),
@@ -58,11 +58,11 @@ def test_phase1_yaml_router_matches_protocol(routing_config: RoutingConfig) -> N
 )
 def test_decide_entity_bucket(
     routing_config: RoutingConfig,
-    is_ms_related: bool,
+    is_relevant: bool,
     drugs_mentioned: list[str],
     expected_bucket: str,
 ) -> None:
-    bucket = decide_entity_bucket(is_ms_related, drugs_mentioned, config=routing_config)
+    bucket = decide_entity_bucket(is_relevant, drugs_mentioned, config=routing_config)
     assert bucket == expected_bucket
 
 
@@ -82,7 +82,7 @@ def test_format_numbered_topic_for_sov_modelling(topic_catalog: TopicCatalog) ->
     )
     assert format_numbered_topic("Misconceptions", topic_catalog) == "11. Misconceptions"
     assert (
-        format_numbered_topic("", topic_catalog, is_ms_related=False)
+        format_numbered_topic("", topic_catalog, is_relevant=False)
         == "Non-MS / Noise"
     )
 
@@ -93,20 +93,20 @@ def test_run_postprocess_keeps_primary_topic_clean_and_routes_entity_bucket(
     posts = [
         make_post(
             post_id="1",
-            is_ms_related=True,
+            is_relevant=True,
             pre_drugs=["Ocrevus"],
             primary_topic="Safety, Side Effects & Tolerability",
         ),
         make_post(
             post_id="2",
-            ms_matched=True,
-            is_ms_related=False,
+            domain_matched=True,
+            is_relevant=False,
             pre_drugs=["Rituximab"],
             primary_topic="",
         ),
         make_post(
             post_id="3",
-            is_ms_related=True,
+            is_relevant=True,
             drugs_mentioned=["Ocrevus", "Kesimpta"],
             primary_topic="Switching & Competitor Comparison",
         ),

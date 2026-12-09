@@ -15,11 +15,16 @@ class TopicCatalog:
 
     name_to_id: dict[str, int]
     id_to_name: dict[int, str]
-    non_ms_label: str = "Non-MS / Noise"
+    non_relevant_label: str = "Non-Domain / Noise"
+
+    @property
+    def non_ms_label(self) -> str:
+        """Backward-compatible alias for non_relevant_label."""
+        return self.non_relevant_label
 
     @classmethod
     def from_yaml(cls, taxonomy_path: str | Path) -> "TopicCatalog":
-        """Load canonical topic IDs, names, aliases, and non-MS label from taxonomy.yaml."""
+        """Load canonical topic IDs, names, aliases, and non-relevant label from taxonomy.yaml."""
         text = Path(taxonomy_path).read_text(encoding="utf-8")
         data = yaml.safe_load(text) or {}
 
@@ -40,11 +45,15 @@ class TopicCatalog:
             for alias in topic.get("aliases", []):
                 name_to_id[str(alias)] = tid
 
-        non_ms_label = str(data.get("non_ms_topic_label", "Non-MS / Noise"))
+        non_relevant_label = str(
+            data.get("non_relevant_topic_label")
+            or data.get("non_ms_topic_label")
+            or "Non-Domain / Noise"
+        )
         return cls(
             name_to_id=name_to_id,
             id_to_name=id_to_name,
-            non_ms_label=non_ms_label,
+            non_relevant_label=non_relevant_label,
         )
 
 
@@ -52,11 +61,17 @@ def format_numbered_topic(
     primary_topic: str | int | None,
     catalog: TopicCatalog,
     *,
-    is_ms_related: bool = True,
+    is_relevant: bool | None = None,
+    is_ms_related: bool | None = None,
 ) -> str:
-    """Format primary_topic as '<id>. <name>' at export time, or 'Non-MS / Noise'."""
-    if not is_ms_related or primary_topic is None:
-        return catalog.non_ms_label
+    """Format primary_topic as '<id>. <name>' at export time, or catalog.non_relevant_label."""
+    relevant = (
+        is_relevant
+        if is_relevant is not None
+        else (is_ms_related if is_ms_related is not None else True)
+    )
+    if not relevant or primary_topic is None:
+        return catalog.non_relevant_label
 
     if isinstance(primary_topic, int):
         if primary_topic in catalog.id_to_name:
@@ -64,8 +79,12 @@ def format_numbered_topic(
         return str(primary_topic)
 
     text = str(primary_topic).strip()
-    if not text or text.lower() in ("non-ms / noise", "noise"):
-        return catalog.non_ms_label
+    if not text or text.lower() in (
+        catalog.non_relevant_label.lower(),
+        "non-ms / noise",
+        "noise",
+    ):
+        return catalog.non_relevant_label
 
     if re.match(r"^\d+\.\s+", text):
         return text
@@ -78,13 +97,13 @@ def format_numbered_topic(
 
 
 def decide_entity_bucket(
-    is_ms_related: bool,
+    is_relevant: bool,
     drugs_mentioned: list[str],
     config: RoutingConfig | None = None,
 ) -> str:
-    """Compute final Entity Bucket from MS relevance and canonical drug list."""
+    """Compute final Entity Bucket from domain relevance and canonical entity list."""
     cfg = config or RoutingConfig()
-    if not is_ms_related:
+    if not is_relevant:
         return cfg.buckets.noise
 
     brand_lower = cfg.primary_brand.lower()
@@ -101,23 +120,23 @@ def decide_entity_bucket(
             has_other = True
 
     if has_brand and not has_other:
-        return cfg.buckets.ocrevus_only
+        return cfg.buckets.brand_only
     if has_brand and has_other:
-        return cfg.buckets.ocrevus_vs_competitor
+        return cfg.buckets.brand_vs_competitor
     if has_other:
         return cfg.buckets.competitor_only
-    return cfg.buckets.general_ms
+    return cfg.buckets.general_domain
 
 
 def run_postprocess(
     posts: list[Post],
     config: RoutingConfig | None = None,
 ) -> list[Post]:
-    """Recompute final Entity Bucket from post.is_ms_related without mutating primary_topic."""
+    """Recompute final Entity Bucket from post.is_relevant without mutating primary_topic."""
     for post in posts:
         drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
         post.entity_bucket = decide_entity_bucket(
-            post.is_ms_related, drugs, config=config
+            post.is_relevant, drugs, config=config
         )
     return posts
 
@@ -141,9 +160,9 @@ DEFAULT_UNIQUE_COLUMNS: tuple[str, ...] = (
     "Drug Mentions",
     "Year-Month",
     "Speaker_Voice",
-    "Ocrevus_Sentiment",
+    "Brand_Sentiment",
     "Competitor_Sentiment",
-    "MS_Sentiment",
+    "Domain_Sentiment",
     "topics",
     "theme",
     "justification",
@@ -172,10 +191,50 @@ def _lookup_entity_sentiment(post: Post, column_name: str) -> str | None:
     return val if val else None
 
 
+def _format_cell_value(val: Any) -> Any:
+    """Format list/dict LLM values cleanly for flat tabular export."""
+    if isinstance(val, list):
+        return ", ".join(str(x) for x in val if x is not None) if val else None
+    return val
+
+
+def _lookup_llm_output(
+    post: Post,
+    column_name: str,
+    llm_field_map: dict[str, str] | None = None,
+) -> tuple[bool, Any]:
+    """Resolve a dynamic export column from `post.llm_outputs` (exact, mapped, or normalized)."""
+    outputs = post.llm_outputs
+    if not outputs:
+        return False, None
+
+    if llm_field_map and column_name in llm_field_map:
+        mapped_key = llm_field_map[column_name]
+        if mapped_key in outputs:
+            return True, _format_cell_value(outputs[mapped_key])
+        mapped_norm = mapped_key.strip().lower()
+        for k, v in outputs.items():
+            if str(k).strip().lower() == mapped_norm:
+                return True, _format_cell_value(v)
+
+    if column_name in outputs:
+        return True, _format_cell_value(outputs[column_name])
+
+    col_lower = column_name.strip().lower()
+    col_snake = col_lower.replace(" ", "_").replace("-", "_")
+    for k, v in outputs.items():
+        k_norm = str(k).strip().lower()
+        if k_norm == col_lower or k_norm == col_snake:
+            return True, _format_cell_value(v)
+
+    return False, None
+
+
 def post_to_classified_row(
     post: Post,
     catalog: TopicCatalog | None = None,
     extra_columns: Iterable[str] = (),
+    llm_field_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Convert an enriched Post into a flat Phase 2 export dictionary."""
     drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
@@ -183,10 +242,10 @@ def post_to_classified_row(
         topic_value: str | int | None = format_numbered_topic(
             post.primary_topic,
             catalog,
-            is_ms_related=post.is_ms_related,
+            is_relevant=post.is_relevant,
         )
-    elif not post.is_ms_related:
-        topic_value = "Non-MS / Noise"
+    elif not post.is_relevant:
+        topic_value = "Non-Domain / Noise"
     else:
         topic_value = post.primary_topic
 
@@ -209,9 +268,9 @@ def post_to_classified_row(
         "Drug Mentions": ", ".join(drugs) if drugs else None,
         "Year-Month": post.year_month,
         "Speaker_Voice": post.speaker_voice or None,
-        "Ocrevus_Sentiment": _lookup_entity_sentiment(post, "Ocrevus_Sentiment"),
+        "Brand_Sentiment": _lookup_entity_sentiment(post, "Brand_Sentiment"),
         "Competitor_Sentiment": _lookup_entity_sentiment(post, "Competitor_Sentiment"),
-        "MS_Sentiment": _lookup_entity_sentiment(post, "MS_Sentiment"),
+        "Domain_Sentiment": _lookup_entity_sentiment(post, "Domain_Sentiment"),
         "topics": topic_value,
         "theme": post.theme or None,
         "justification": post.reason or post.noise_reason or None,
@@ -228,8 +287,17 @@ def post_to_classified_row(
     }
 
     for col in extra_columns:
-        if col not in row and col.lower().endswith("_sentiment"):
-            row[col] = _lookup_entity_sentiment(post, col)
+        if col not in row:
+            if col.lower().endswith("_sentiment"):
+                row[col] = _lookup_entity_sentiment(post, col)
+            else:
+                found_llm, llm_val = _lookup_llm_output(post, col, llm_field_map)
+                if found_llm:
+                    row[col] = llm_val
+                elif col in post.raw_row:
+                    row[col] = post.raw_row.get(col)
+                else:
+                    row[col] = None
 
     return row
 
@@ -240,6 +308,7 @@ def build_classified_export(
     columns: list[str] | None = None,
     include_qa_columns: bool = True,
     include_analysis_columns: bool = False,
+    llm_field_map: dict[str, str] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
     """Build export columns, all classified rows, and QA-flagged review rows."""
     base_cols = list(columns) if columns is not None else list(DEFAULT_UNIQUE_COLUMNS)
@@ -257,7 +326,10 @@ def build_classified_export(
     qa_rows: list[dict[str, Any]] = []
     for post in posts:
         row = post_to_classified_row(
-            post, catalog=catalog, extra_columns=export_columns
+            post,
+            catalog=catalog,
+            extra_columns=export_columns,
+            llm_field_map=llm_field_map,
         )
         all_rows.append(row)
         if post.needs_review or post.validation_issues:

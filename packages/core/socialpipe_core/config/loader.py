@@ -14,7 +14,9 @@ from socialpipe_core.config.schema import (
     FieldMapConfig,
     PackConfig,
     PipelineConfig,
+    QAConfig,
     RoutingConfig,
+    TaxonomyConfig,
 )
 
 
@@ -53,6 +55,23 @@ def load_pack_from_dir(pack_dir: str | Path) -> PackConfig:
             routing_raw = yaml.safe_load(fh) or {}
     routing = RoutingConfig.model_validate(routing_raw)
     raw["routing"] = routing_raw
+
+    taxonomy_path = root / pipeline.phase2.taxonomy_file
+    taxonomy_raw: dict[str, Any] = {}
+    if taxonomy_path.is_file():
+        with taxonomy_path.open("r", encoding="utf-8") as fh:
+            taxonomy_raw = yaml.safe_load(fh) or {}
+    taxonomy = TaxonomyConfig.model_validate(taxonomy_raw)
+    raw["taxonomy"] = taxonomy_raw
+
+    qa_path = root / "qa.yaml"
+    qa_raw: dict[str, Any] = {}
+    if qa_path.is_file():
+        with qa_path.open("r", encoding="utf-8") as fh:
+            qa_raw = yaml.safe_load(fh) or {}
+    qa = QAConfig.model_validate(qa_raw)
+    raw["qa"] = qa_raw
+
     config_hash = _compute_config_hash(raw)
 
     return PackConfig(
@@ -63,4 +82,6 @@ def load_pack_from_dir(pack_dir: str | Path) -> PackConfig:
         fieldmap=fieldmap,
         dictionary=dictionary,
         routing=routing,
+        taxonomy=taxonomy,
+        qa=qa,
     )

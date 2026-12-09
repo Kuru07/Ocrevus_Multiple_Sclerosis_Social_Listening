@@ -20,7 +20,7 @@ def tag_and_route_posts(
     for post in posts:
         result = tagger.tag(post)
         post.pre_drugs = result.drugs
-        post.ms_matched = result.ms_matched
+        post.domain_matched = result.domain_matched
         post.context_hints = result.context_hints
         post.send_to_llm = result.send_to_llm
         post.noise_reason = result.exclusion_reason

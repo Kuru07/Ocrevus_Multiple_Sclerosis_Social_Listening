@@ -27,7 +27,7 @@ from socialpipe_core.stages.pretag import tag_and_route_posts
 from socialpipe_core.stages.qa import ThresholdConfidencePolicy, run_qa
 from socialpipe_core.stages.validate import (
     AllowedValuesRule,
-    MsRelevanceRule,
+    RelevanceContractRule,
     run_validate,
 )
 from socialpipe_ports.classify import LLMClient, PromptProvider
@@ -190,7 +190,7 @@ def compute_cache_key(dedup_key: str, model: str, prompt_hash: str) -> str:
 
 def _apply_cached_classification(post: Post, cached: CachedClassification) -> None:
     """Hydrate persisted Phase 2 fields onto `post` without re-calling LLM."""
-    post.is_ms_related = cached.is_ms_related
+    post.is_relevant = cached.is_relevant
     post.speaker_voice = cached.speaker_voice
     post.primary_topic = cached.primary_topic
     post.sentiment = cached.sentiment
@@ -200,6 +200,7 @@ def _apply_cached_classification(post: Post, cached: CachedClassification) -> No
     post.reason = cached.reason
     if cached.theme:
         post.theme = cached.theme
+    post.llm_outputs = dict(cached.llm_outputs)
     post.validation_issues = list(cached.validation_issues)
     post.qa_status = cached.qa_status
     post.needs_review = cached.needs_review
@@ -214,7 +215,7 @@ def _to_cached_record(
         dedup_key=post.dedup_key,
         model=model,
         prompt_hash=prompt_hash,
-        is_ms_related=post.is_ms_related,
+        is_relevant=post.is_relevant,
         speaker_voice=post.speaker_voice or "",
         primary_topic=str(post.primary_topic or ""),
         sentiment=post.sentiment or "",
@@ -223,6 +224,7 @@ def _to_cached_record(
         confidence=post.confidence,
         reason=post.reason,
         theme=post.theme or "",
+        llm_outputs=dict(post.llm_outputs),
         validation_issues=list(post.validation_issues),
         qa_status=post.qa_status,
         needs_review=post.needs_review,
@@ -264,10 +266,10 @@ class Phase2Orchestrator:
         self.catalog = TopicCatalog.from_yaml(self.taxonomy_path)
         self.rules = [
             AllowedValuesRule.from_yaml(self.taxonomy_path),
-            MsRelevanceRule(),
+            RelevanceContractRule.from_yaml(self.taxonomy_path),
         ]
         template_text = str(getattr(prompt_provider, "template", ""))
-        self.prompt_hash = compute_prompt_hash(template_text)
+        self.prompt_hash = compute_prompt_hash(f"{template_text}|{pack.config_hash}")
 
     def _hydrate_from_cache(
         self, candidates: list[Post]
@@ -308,6 +310,7 @@ class Phase2Orchestrator:
             columns=self.pack.fieldmap.unique_posts_columns,
             include_qa_columns=True,
             include_analysis_columns=include_analysis_columns,
+            llm_field_map=self.pack.fieldmap.llm_field_map,
         )
         if extra_sheets:
             return self.sink.write_classified(
@@ -372,6 +375,8 @@ class Phase2Orchestrator:
                 batch_size=eff_batch_size,
                 max_retries=eff_retries,
                 classify_all=use_classify_all,
+                non_relevant_reason_prefix=self.pack.taxonomy.non_relevant_reason_prefix,
+                default_sentiment_key=self.pack.taxonomy.default_domain_sentiment_key,
             )
             run_validate(wave, self.rules)
             run_postprocess(wave, config=self.pack.routing)
@@ -437,8 +442,8 @@ class Phase2Orchestrator:
             skipped_noise=skipped_noise,
             cache_hits=cache_hits,
             llm_classified=llm_classified,
-            ms_related_count=sum(1 for p in posts if p.is_ms_related),
-            not_ms_count=sum(1 for p in posts if not p.is_ms_related),
+            relevant_count=sum(1 for p in posts if p.is_relevant),
+            not_relevant_count=sum(1 for p in posts if not p.is_relevant),
             qa_flagged_count=sum(1 for p in posts if p.needs_review),
             validation_issue_count=sum(1 for p in posts if p.validation_issues),
             consolidated_theme_count=consolidated_count,

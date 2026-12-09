@@ -80,12 +80,12 @@ class TestStage3CleanAndRelevance(unittest.TestCase):
         cases = [
             ("s1", "Diagnosed with MS, starting treatment", True, ""),
             ("s2", "Living with (MS) is hard", True, ""),
-            ("s3", "Ms. Smith went to the store", False, "no_drug_no_ms_no_hint"),
-            ("s4", "Latency was 20 ms yesterday", False, "no_drug_no_ms_no_hint"),
-            ("s5", "MSFT stock is up", False, "no_drug_no_ms_no_hint"),
-            ("e1", "Joining a call on MS Teams now", False, "excluded_ms_phrase_only"),
-            ("e2", "Watching MSNBC tonight", False, "excluded_ms_phrase_only"),
-            ("e3", "Completed my Master of Science degree", False, "excluded_ms_phrase_only"),
+            ("s3", "Ms. Smith went to the store", False, "no_entity_no_domain_no_hint"),
+            ("s4", "Latency was 20 ms yesterday", False, "no_entity_no_domain_no_hint"),
+            ("s5", "MSFT stock is up", False, "no_entity_no_domain_no_hint"),
+            ("e1", "Joining a call on MS Teams now", False, "excluded_domain_phrase_only"),
+            ("e2", "Watching MSNBC tonight", False, "excluded_domain_phrase_only"),
+            ("e3", "Completed my Master of Science degree", False, "excluded_domain_phrase_only"),
             ("e4", "My MS Teams call about Ocrevus", True, ""),
         ]
         for pid, text, expected_keep, expected_reason in cases:

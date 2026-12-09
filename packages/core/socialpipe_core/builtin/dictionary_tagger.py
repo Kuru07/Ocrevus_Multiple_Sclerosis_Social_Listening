@@ -16,26 +16,35 @@ def _compile_phrase_pattern(term: str, case_sensitive: bool = False) -> re.Patte
 
 
 class DictionaryRuleTagger:
-    """Deterministic RuleTagger implementing Ocrevus & MS Social Listening rules."""
+    """Deterministic RuleTagger implementing dictionary and domain relevance rules."""
 
     def __init__(self, config: DictionaryConfig) -> None:
         self.config = config
+        det = config.domain_detection
         self._drug_patterns: list[tuple[str, list[re.Pattern[str]]]] = [
             (canonical, [_compile_phrase_pattern(alias) for alias in aliases])
             for canonical, aliases in config.drugs.items()
         ]
         self._strong_patterns = [
-            _compile_phrase_pattern(term) for term in config.ms_detection.strong_terms
+            _compile_phrase_pattern(term) for term in det.strong_terms
         ]
-        prefix = re.escape(config.ms_detection.hashtag_prefix)
-        self._hashtag_pattern = re.compile(rf"(?<!\w){prefix}[A-Za-z0-9_]*", re.IGNORECASE)
+        raw_prefix = det.hashtag_prefix.strip()
+        if raw_prefix:
+            prefix = re.escape(raw_prefix)
+            self._hashtag_pattern: re.Pattern[str] | None = re.compile(
+                rf"(?<!\w){prefix}[A-Za-z0-9_]*", re.IGNORECASE
+            )
+        else:
+            self._hashtag_pattern = None
         self._exclusion_patterns = [
-            _compile_phrase_pattern(excl) for excl in config.ms_detection.exclusions
+            _compile_phrase_pattern(excl) for excl in det.exclusions
         ]
-        token = re.escape(config.ms_detection.standalone_uppercase_token)
-        self._standalone_ms_pattern = re.compile(rf"(?<!\w){token}(?!\w)")
+        raw_token = det.standalone_uppercase_token.strip()
+        self._standalone_token_pattern: re.Pattern[str] | None = (
+            re.compile(rf"(?<!\w){re.escape(raw_token)}(?!\w)") if raw_token else None
+        )
         self._weak_patterns = [
-            _compile_phrase_pattern(term) for term in config.ms_detection.weak_terms
+            _compile_phrase_pattern(term) for term in det.weak_terms
         ]
         self._hint_patterns = [
             (hint, _compile_phrase_pattern(hint)) for hint in config.slang_hints
@@ -44,45 +53,52 @@ class DictionaryRuleTagger:
     def tag(self, post: Post) -> TagResult:
         text = post.clean_text or post.raw_text
 
-        # 1. Canonical drug dictionary
+        # 1. Canonical entity dictionary
         matched_drugs: list[str] = []
         for canonical, patterns in self._drug_patterns:
             if any(p.search(text) for p in patterns):
                 matched_drugs.append(canonical)
 
-        # 2. Strong MS terms & #MS... hashtags
-        strong_ms = any(p.search(text) for p in self._strong_patterns) or bool(
-            self._hashtag_pattern.search(text)
+        # 2. Strong domain terms & domain hashtag
+        strong_domain = any(p.search(text) for p in self._strong_patterns) or bool(
+            self._hashtag_pattern and self._hashtag_pattern.search(text)
         )
 
-        # 3. Standalone uppercase "MS" after masking exclusion phrases
+        # 3. Standalone uppercase domain token after masking exclusion phrases
         masked_text = text
         had_exclusion = False
         for excl_pat in self._exclusion_patterns:
             if excl_pat.search(masked_text):
                 had_exclusion = True
                 masked_text = excl_pat.sub(" ", masked_text)
-        standalone_ms = bool(self._standalone_ms_pattern.search(masked_text))
+        standalone_token = bool(
+            self._standalone_token_pattern
+            and self._standalone_token_pattern.search(masked_text)
+        )
 
-        # 4. Weak contextual terms (confirm MS only with a drug or strong MS term)
-        weak_ms = any(p.search(text) for p in self._weak_patterns)
-        ms_matched = strong_ms or standalone_ms or (weak_ms and (bool(matched_drugs) or strong_ms))
+        # 4. Weak contextual terms (confirm domain only with an entity or strong term)
+        weak_domain = any(p.search(text) for p in self._weak_patterns)
+        domain_matched = (
+            strong_domain
+            or standalone_token
+            or (weak_domain and (bool(matched_drugs) or strong_domain))
+        )
 
-        # 5. Slang / context hints (retain for LLM judgement, do not tag as drug)
+        # 5. Slang / context hints (retain for LLM judgement, do not tag as entity)
         matched_hints = [hint for hint, pat in self._hint_patterns if pat.search(text)]
 
         # 6. Certain-noise filter & programmatic reason
-        send_to_llm = bool(matched_drugs or ms_matched or matched_hints)
+        send_to_llm = bool(matched_drugs or domain_matched or matched_hints)
         if send_to_llm:
             exclusion_reason = ""
         elif had_exclusion:
-            exclusion_reason = "excluded_ms_phrase_only"
+            exclusion_reason = "excluded_domain_phrase_only"
         else:
-            exclusion_reason = "no_drug_no_ms_no_hint"
+            exclusion_reason = "no_entity_no_domain_no_hint"
 
         return TagResult(
             drugs=matched_drugs,
-            ms_matched=ms_matched,
+            domain_matched=domain_matched,
             context_hints=matched_hints,
             send_to_llm=send_to_llm,
             exclusion_reason=exclusion_reason,
