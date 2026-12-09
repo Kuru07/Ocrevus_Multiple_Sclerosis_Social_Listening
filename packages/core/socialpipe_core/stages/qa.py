@@ -5,6 +5,18 @@ from socialpipe_ports.models import Post
 from socialpipe_ports.qa import ConfidencePolicy
 
 
+def _was_classified(post: Post) -> bool:
+    """Return True when a post went through LLM classification."""
+    return bool(
+        post.send_to_llm
+        or post.is_ms_related
+        or post.primary_topic not in (None, "")
+        or post.confidence is not None
+        or post.reason
+        or post.entity_sentiments
+    )
+
+
 class ThresholdConfidencePolicy(ConfidencePolicy):
     """Flags MS-related LLM posts whose confidence is missing or below threshold."""
 
@@ -27,7 +39,7 @@ class ThresholdConfidencePolicy(ConfidencePolicy):
         Non-MS posts (is_ms_related=False) have confidence=None by design
         and do not trigger review.
         """
-        if not post.send_to_llm or not post.is_ms_related:
+        if not _was_classified(post) or not post.is_ms_related:
             return False
 
         if post.confidence is None or post.confidence < self.threshold:
@@ -42,7 +54,7 @@ def run_qa(posts: list[Post], policy: ConfidencePolicy) -> list[Post]:
         post.needs_review = policy.needs_review(post)
         if post.needs_review:
             post.qa_status = "needs_review"
-        elif not post.send_to_llm:
+        elif not _was_classified(post):
             post.qa_status = "auto_noise"
         elif not post.is_ms_related:
             post.qa_status = "not_ms_related"

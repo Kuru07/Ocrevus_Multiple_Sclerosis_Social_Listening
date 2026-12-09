@@ -150,8 +150,10 @@ class ClassifiedXlsxSink:
         columns: list[str],
         rows: Iterable[dict[str, Any]],
         qa_rows: Iterable[dict[str, Any]] = (),
+        extra_sheets: dict[str, tuple[list[str], Iterable[dict[str, Any]]]]
+        | None = None,
     ) -> str:
-        """Write classified posts sheet and QA review sheet atomically."""
+        """Write classified posts, QA review, and optional Stage 2 summary sheets."""
 
         def populate(wb: openpyxl.Workbook) -> None:
             _append_sheet_rows(
@@ -160,5 +162,14 @@ class ClassifiedXlsxSink:
             _append_sheet_rows(
                 wb, self.qa_sheet, columns, qa_rows, self.fail_on_cell_overflow
             )
+            if extra_sheets:
+                for sheet_name, (sheet_cols, sheet_rows) in extra_sheets.items():
+                    _append_sheet_rows(
+                        wb,
+                        sheet_name,
+                        sheet_cols,
+                        sheet_rows,
+                        self.fail_on_cell_overflow,
+                    )
 
         return _write_workbook_atomic(self.output_path, populate)

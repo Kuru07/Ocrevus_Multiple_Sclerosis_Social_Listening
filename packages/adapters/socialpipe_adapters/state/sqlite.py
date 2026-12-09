@@ -8,7 +8,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from socialpipe_ports.models import FilterAuditRecord, Phase1RunSummary, Post, RunContext
+from socialpipe_ports.models import (
+    CachedClassification,
+    FilterAuditRecord,
+    Phase1RunSummary,
+    Post,
+    RunContext,
+)
 from socialpipe_ports.state import IncompatibleResumeError
 
 
@@ -159,6 +165,29 @@ class SqliteStateStore:
 
             CREATE INDEX IF NOT EXISTS idx_audit_run
                 ON filter_audit (run_id, id);
+
+            CREATE TABLE IF NOT EXISTS classification_cache (
+                cache_key TEXT PRIMARY KEY,
+                dedup_key TEXT NOT NULL,
+                model TEXT NOT NULL,
+                prompt_hash TEXT NOT NULL,
+                is_ms_related INTEGER NOT NULL,
+                speaker_voice TEXT NOT NULL DEFAULT '',
+                primary_topic TEXT NOT NULL DEFAULT '',
+                sentiment TEXT NOT NULL DEFAULT '',
+                entity_sentiments_json TEXT NOT NULL DEFAULT '{}',
+                drugs_mentioned_json TEXT NOT NULL DEFAULT '[]',
+                confidence REAL,
+                reason TEXT NOT NULL DEFAULT '',
+                theme TEXT NOT NULL DEFAULT '',
+                validation_issues_json TEXT NOT NULL DEFAULT '[]',
+                qa_status TEXT NOT NULL DEFAULT '',
+                needs_review INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_cls_cache_dedup
+                ON classification_cache (dedup_key);
             """
         )
 
@@ -442,6 +471,114 @@ class SqliteStateStore:
             "UPDATE etl_runs SET status = 'FAILED', error_message = ?, updated_at = ? WHERE run_id = ?",
             (error[:1000], _utc_now(), run_id),
         )
+
+    def get_classifications(
+        self, cache_keys: list[str]
+    ) -> dict[str, CachedClassification]:
+        """Fetch cached Phase 2 classifications in bounded SQLite IN-chunks."""
+        unique_keys = list(dict.fromkeys(k for k in cache_keys if k))
+        if not unique_keys:
+            return {}
+
+        found: dict[str, CachedClassification] = {}
+        chunk_size = 500
+        for i in range(0, len(unique_keys), chunk_size):
+            chunk = unique_keys[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = self.conn.execute(
+                f"SELECT * FROM classification_cache WHERE cache_key IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                found[row["cache_key"]] = CachedClassification(
+                    cache_key=str(row["cache_key"]),
+                    dedup_key=str(row["dedup_key"]),
+                    model=str(row["model"]),
+                    prompt_hash=str(row["prompt_hash"]),
+                    is_ms_related=bool(row["is_ms_related"]),
+                    speaker_voice=str(row["speaker_voice"] or ""),
+                    primary_topic=str(row["primary_topic"] or ""),
+                    sentiment=str(row["sentiment"] or ""),
+                    entity_sentiments=json.loads(
+                        row["entity_sentiments_json"] or "{}"
+                    ),
+                    drugs_mentioned=json.loads(
+                        row["drugs_mentioned_json"] or "[]"
+                    ),
+                    confidence=(
+                        float(row["confidence"])
+                        if row["confidence"] is not None
+                        else None
+                    ),
+                    reason=str(row["reason"] or ""),
+                    theme=str(row["theme"] or ""),
+                    validation_issues=json.loads(
+                        row["validation_issues_json"] or "[]"
+                    ),
+                    qa_status=str(row["qa_status"] or ""),
+                    needs_review=bool(row["needs_review"]),
+                )
+        return found
+
+    def save_classifications(self, records: list[CachedClassification]) -> int:
+        """Atomically upsert cached Phase 2 classifications."""
+        if not records:
+            return 0
+        now = _utc_now()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.executemany(
+                """
+                INSERT INTO classification_cache (
+                    cache_key, dedup_key, model, prompt_hash,
+                    is_ms_related, speaker_voice, primary_topic, sentiment,
+                    entity_sentiments_json, drugs_mentioned_json, confidence,
+                    reason, theme, validation_issues_json, qa_status,
+                    needs_review, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    is_ms_related = excluded.is_ms_related,
+                    speaker_voice = excluded.speaker_voice,
+                    primary_topic = excluded.primary_topic,
+                    sentiment = excluded.sentiment,
+                    entity_sentiments_json = excluded.entity_sentiments_json,
+                    drugs_mentioned_json = excluded.drugs_mentioned_json,
+                    confidence = excluded.confidence,
+                    reason = excluded.reason,
+                    theme = excluded.theme,
+                    validation_issues_json = excluded.validation_issues_json,
+                    qa_status = excluded.qa_status,
+                    needs_review = excluded.needs_review,
+                    updated_at = excluded.updated_at
+                """,
+                [
+                    (
+                        rec.cache_key,
+                        rec.dedup_key,
+                        rec.model,
+                        rec.prompt_hash,
+                        1 if rec.is_ms_related else 0,
+                        rec.speaker_voice,
+                        rec.primary_topic,
+                        rec.sentiment,
+                        json.dumps(rec.entity_sentiments, ensure_ascii=False),
+                        json.dumps(rec.drugs_mentioned, ensure_ascii=False),
+                        rec.confidence,
+                        rec.reason,
+                        rec.theme,
+                        json.dumps(rec.validation_issues, ensure_ascii=False),
+                        rec.qa_status,
+                        1 if rec.needs_review else 0,
+                        now,
+                    )
+                    for rec in records
+                ],
+            )
+            self.conn.execute("COMMIT")
+            return len(records)
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
 
     def close(self) -> None:
         self.conn.close()

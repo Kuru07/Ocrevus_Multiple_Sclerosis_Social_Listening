@@ -60,12 +60,47 @@ class Phase1Settings(BaseModel):
     fail_on_cell_overflow: bool = True
 
 
+class ThemeConsolidationSettings(BaseModel):
+    """Optional Stage 2 theme consolidation (sov-modelling) settings."""
+
+    enabled: bool = False
+    backend: str = "sov_modelling"
+    sov_dir: str | None = None
+    python_executable: str | None = None
+    topic_numbers: list[int] | None = None
+    leiden: bool = False
+
+
+class Phase2Settings(BaseModel):
+    """Phase 2 LLM classification, caching, QA, and export settings."""
+
+    model: str = "gemini-3.5-flash-lite"
+    thinking_level: str = "LOW"
+    batch_size: int = Field(default=20, ge=1)
+    requests_per_minute: int = Field(default=15, ge=1)
+    max_retries: int = Field(default=2, ge=0)
+    wave_batches: int = Field(default=2, ge=1)
+    classify_all_posts: bool = True
+    secret_ref: str = "GEMINI_API_KEYS"
+    qa_confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    prompt_file: str = "prompts/classify.md"
+    taxonomy_file: str = "taxonomy.yaml"
+    output_sheets: list[str] = Field(
+        default_factory=lambda: ["Unique Posts", "QA Review"]
+    )
+    fail_on_cell_overflow: bool = True
+    theme_consolidation: ThemeConsolidationSettings = Field(
+        default_factory=ThemeConsolidationSettings
+    )
+
+
 class PipelineConfig(BaseModel):
-    """Top-level pipeline.yaml schema for Phase 1."""
+    """Top-level pipeline.yaml schema for Phase 1 and Phase 2."""
 
     version: int = 1
     pipeline_id: str
     phase1: Phase1Settings = Field(default_factory=Phase1Settings)
+    phase2: Phase2Settings = Field(default_factory=Phase2Settings)
 
 
 class MSDetectionConfig(BaseModel):

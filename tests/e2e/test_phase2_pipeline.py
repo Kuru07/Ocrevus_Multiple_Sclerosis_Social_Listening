@@ -13,6 +13,8 @@ import pytest
 
 from socialpipe_adapters.sources.csv import CsvSourceConnector
 from socialpipe_adapters.sources.xlsx import XlsxSourceConnector
+from socialpipe_core import bootstrap, cli
+from socialpipe_core.bootstrap import run_phase1_etl, run_phase2_classify
 from socialpipe_core.builtin.clean_steps import build_clean_steps
 from socialpipe_core.builtin.dictionary_tagger import (
     DictionaryRuleTagger,
@@ -38,7 +40,7 @@ from socialpipe_core.stages.validate import (
     MsRelevanceRule,
     run_validate,
 )
-from socialpipe_ports.models import Post
+from socialpipe_ports.models import Post, ThemeConsolidationResult
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = ROOT / "packs" / "ms-ocrevus"
@@ -315,3 +317,123 @@ class TestPhase2EndToEnd:
             cols, export_rows, qa_rows=qa_rows
         )
         assert out_xlsx.is_file()
+
+    def test_e2e_phase1_to_phase2_bootstrap_resume_and_cli(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        raw_csv = tmp_path / "raw_sprinklr.csv"
+        with raw_csv.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(
+                fh, fieldnames=["Post ID", "Message", "CreatedTime", "CountryCode"]
+            )
+            writer.writeheader()
+            writer.writerows(
+                [
+                    {
+                        "Post ID": "10",
+                        "Message": "Ocrevus infusion went great today",
+                        "CreatedTime": "2026-04-30 12:00:00",
+                        "CountryCode": "US",
+                    },
+                    {
+                        "Post ID": "11",
+                        "Message": "Statins are poison.",
+                        "CreatedTime": "2026-04-30 12:05:00",
+                        "CountryCode": "US",
+                    },
+                    {
+                        "Post ID": "12",
+                        "Message": "Thinking about switching from Tysabri to Ocrevus",
+                        "CreatedTime": "2026-04-30 12:10:00",
+                        "CountryCode": "US",
+                    },
+                ]
+            )
+
+        phase1_xlsx = tmp_path / "phase1_out.xlsx"
+        p1_sum = run_phase1_etl(PACK_DIR, raw_csv, phase1_xlsx)
+        assert p1_sum.unique_count == 3
+
+        class _FakeSovConsolidator:
+            def consolidate(
+                self,
+                classified_path: str | Path,
+                *,
+                sheet_name: str = "Unique Posts",
+                topic_numbers: list[int] | None = None,
+                output_dir: str | Path | None = None,
+            ) -> ThemeConsolidationResult:
+                return ThemeConsolidationResult(
+                    themes_by_post_id={
+                        "10": ("Smooth Infusion Experience", "Positive patient infusion."),
+                        "12": ("Tysabri to Ocrevus Switch", "Treatment switch discussion."),
+                    },
+                    summary_columns=["Topic", "Consolidated Theme", "Posts"],
+                    summary_rows=[
+                        {
+                            "Topic": "3. Administration & Treatment Experience",
+                            "Consolidated Theme": "Smooth Infusion Experience",
+                            "Posts": 1,
+                        }
+                    ],
+                )
+
+        phase2_xlsx = tmp_path / "phase2_out.xlsx"
+        db_path = tmp_path / "phase2.state.db"
+
+        # 1) Interrupted wave 1 saves first 2 posts into SQLite classification_cache
+        llm1 = FakeBatchLLMClient()
+        with pytest.raises(InterruptedError):
+            run_phase2_classify(
+                PACK_DIR,
+                phase1_xlsx,
+                phase2_xlsx,
+                state_db_path=db_path,
+                batch_size=2,
+                wave_batches=1,
+                classify_all=True,
+                stop_after_wave=1,
+                llm_client=llm1,
+            )
+        assert llm1.calls == 1
+
+        # 2) Resume via CLI completes post "12" + hydrates cached "10" & "11" + Stage 2 SOV
+        llm2 = FakeBatchLLMClient()
+        monkeypatch.setenv("GEMINI_API_KEY_1", "fake-key")
+        monkeypatch.setattr(bootstrap, "create_llm_client", lambda *a, **kw: llm2)
+        monkeypatch.setattr(
+            bootstrap, "create_theme_consolidator", lambda *a, **kw: _FakeSovConsolidator()
+        )
+        exit_code = cli.main(
+            [
+                "phase2",
+                "--pack",
+                str(PACK_DIR),
+                "--input",
+                str(phase1_xlsx),
+                "--output",
+                str(phase2_xlsx),
+                "--state-db",
+                str(db_path),
+                "--batch-size",
+                "2",
+                "--wave-batches",
+                "1",
+                "--consolidate-themes",
+            ]
+        )
+        assert exit_code == 0
+        assert llm2.calls == 1  # only post "12" hit LLM; "10" and "11" came from SQLite cache
+
+        wb = openpyxl.load_workbook(phase2_xlsx, read_only=True, data_only=True)
+        try:
+            assert wb.sheetnames == ["Unique Posts", "QA Review", "Theme Summary"]
+            u_rows = list(wb["Unique Posts"].iter_rows(values_only=True))
+            hdr = list(u_rows[0])
+            by_pid = {str(r[hdr.index("Post ID")]): r for r in u_rows[1:]}
+            assert by_pid["10"][hdr.index("Consolidated Theme")] == "Smooth Infusion Experience"
+            # Post "11" had Phase 1 rule noise flag preserved for analysis yet was classified under classify_all=True
+            assert by_pid["11"][hdr.index("Rule_Send_To_LLM")] is False
+            assert by_pid["11"][hdr.index("Rule_Noise_Reason")] == "phase1_rule_noise"
+        finally:
+            wb.close()

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Iterator, Protocol
 
-from socialpipe_ports.models import FilterAuditRecord, Phase1RunSummary, Post, RunContext
+from socialpipe_ports.models import (
+    CachedClassification,
+    FilterAuditRecord,
+    Phase1RunSummary,
+    Post,
+    RunContext,
+)
 
 
 class IncompatibleResumeError(ValueError):
@@ -51,6 +57,24 @@ class StateStore(Protocol):
 
     def mark_failed(self, run_id: str, error: str) -> None:
         """Mark run as FAILED."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying connections."""
+        ...
+
+
+class ClassificationCache(Protocol):
+    """Persistent cache for Phase 2 LLM classifications keyed by dedup/model/prompt."""
+
+    def get_classifications(
+        self, cache_keys: list[str]
+    ) -> dict[str, CachedClassification]:
+        """Fetch previously persisted classifications matching any key in `cache_keys`."""
+        ...
+
+    def save_classifications(self, records: list[CachedClassification]) -> int:
+        """Persist or update a batch of valid classification records atomically."""
         ...
 
     def close(self) -> None:

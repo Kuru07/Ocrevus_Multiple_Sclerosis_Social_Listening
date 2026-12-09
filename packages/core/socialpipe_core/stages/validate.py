@@ -5,6 +5,18 @@ from socialpipe_ports.models import Post
 from socialpipe_ports.validation import Rule
 
 
+def _has_llm_output(post: Post) -> bool:
+    """Return True when a post has LLM output (via send_to_llm or classify_all)."""
+    return bool(
+        post.send_to_llm
+        or post.is_ms_related
+        or post.primary_topic not in (None, "")
+        or post.confidence is not None
+        or post.reason
+        or post.entity_sentiments
+    )
+
+
 class AllowedValuesRule(Rule):
     """Checks that speaker, sentiment, topic, and drug names are in allowed lists."""
 
@@ -74,7 +86,7 @@ class AllowedValuesRule(Rule):
 
     def check(self, post: Post) -> list[str]:
         """Return errors for any field value outside the allowed taxonomy."""
-        if not post.send_to_llm or not post.is_ms_related:
+        if not _has_llm_output(post) or not post.is_ms_related:
             return []
 
         errors: list[str] = []
@@ -82,8 +94,17 @@ class AllowedValuesRule(Rule):
         if post.speaker_voice is not None and post.speaker_voice not in self.allowed_speakers:
             errors.append(f"invalid speaker_voice: {post.speaker_voice}")
 
-        if post.sentiment not in self.allowed_sentiments:
+        if post.entity_sentiments:
+            for target_key, target_val in post.entity_sentiments.items():
+                if target_val and target_val not in self.allowed_sentiments:
+                    errors.append(f"invalid {target_key}: {target_val}")
+        elif post.sentiment not in self.allowed_sentiments:
             errors.append(f"invalid sentiment: {post.sentiment}")
+
+        if post.sentiment and post.sentiment not in self.allowed_sentiments:
+            msg = f"invalid sentiment: {post.sentiment}"
+            if msg not in errors:
+                errors.append(msg)
 
         if post.primary_topic not in (None, "") and post.primary_topic not in self.allowed_topics:
             errors.append(f"invalid primary_topic: {post.primary_topic}")
@@ -107,7 +128,7 @@ class MsRelevanceRule(Rule):
 
     def check(self, post: Post) -> list[str]:
         """Verify non-MS posts leave classification fields blank and MS posts fill topic."""
-        if not post.send_to_llm:
+        if not _has_llm_output(post):
             return []
 
         errors: list[str] = []
@@ -120,6 +141,8 @@ class MsRelevanceRule(Rule):
                 errors.append("Not MS-related post must have blank or Non-MS primary_topic")
             if post.sentiment not in (None, ""):
                 errors.append("Not MS-related post must have blank sentiment")
+            if any(v not in (None, "") for v in post.entity_sentiments.values()):
+                errors.append("Not MS-related post must have blank entity_sentiments")
             if post.confidence is not None:
                 errors.append("Not MS-related post must have confidence=None")
             if post.reason and not reason_is_not_ms:
@@ -139,7 +162,7 @@ class PreDrugMismatchRule(Rule):
 
     def check(self, post: Post) -> list[str]:
         """Return warnings when drugs_mentioned is populated and drops a pre_drug."""
-        if not post.send_to_llm or not post.drugs_mentioned:
+        if not _has_llm_output(post) or not post.drugs_mentioned:
             return []
 
         warnings: list[str] = []

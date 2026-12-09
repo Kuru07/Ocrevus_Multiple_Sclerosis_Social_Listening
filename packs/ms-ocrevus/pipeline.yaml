@@ -16,3 +16,24 @@ phase1:
     - Unique Posts
     - Noise Posts
   fail_on_cell_overflow: true
+
+phase2:
+  model: gemini-3.5-flash-lite
+  thinking_level: LOW
+  batch_size: 20
+  requests_per_minute: 15
+  max_retries: 2
+  wave_batches: 2
+  classify_all_posts: true
+  secret_ref: GEMINI_API_KEYS
+  qa_confidence_threshold: 0.6
+  prompt_file: prompts/classify.md
+  taxonomy_file: taxonomy.yaml
+  output_sheets:
+    - Unique Posts
+    - QA Review
+  fail_on_cell_overflow: true
+  theme_consolidation:
+    enabled: false
+    backend: sov_modelling
+    leiden: false

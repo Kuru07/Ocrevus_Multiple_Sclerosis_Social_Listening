@@ -40,8 +40,28 @@ def parse_llm_response(raw_text: str) -> dict[str, dict]:
     return parsed
 
 
+def _extract_entity_sentiments(item: dict) -> dict[str, str]:
+    """Collect any target `*_sentiment` or `entity_sentiments` values from LLM JSON."""
+    collected: dict[str, str] = {}
+    nested = item.get("entity_sentiments")
+    if isinstance(nested, dict):
+        for k, v in nested.items():
+            key = str(k).strip().lower()
+            val = str(v).strip() if v is not None else ""
+            if key and val:
+                collected[key] = val
+
+    for k, v in item.items():
+        key = str(k).strip().lower()
+        if key.endswith("_sentiment") and v is not None:
+            val = str(v).strip()
+            if val:
+                collected[key] = val
+    return collected
+
+
 def apply_llm_result(post: Post, item: dict) -> None:
-    """Copy prompt_v2 JSON classification fields onto `post`."""
+    """Copy prompt JSON classification fields onto `post`."""
     reason = str(item.get("reason") or "").strip()
     primary_topic = item.get("primary_topic")
     raw_conf = item.get("confidence")
@@ -55,18 +75,27 @@ def apply_llm_result(post: Post, item: dict) -> None:
         post.speaker_voice = ""
         post.primary_topic = ""
         post.sentiment = ""
+        post.entity_sentiments = {}
         post.confidence = None
         post.reason = reason
         return
+
+    entity_sentiments = _extract_entity_sentiments(item)
+    raw_sentiment = str(item.get("sentiment") or "").strip()
 
     post.is_ms_related = True
     post.speaker_voice = str(item.get("speaker_voice") or "").strip()
     post.primary_topic = (
         str(primary_topic).strip() if primary_topic is not None else ""
     )
-    post.sentiment = str(item.get("sentiment") or "").strip()
+    post.entity_sentiments = entity_sentiments
+    post.sentiment = raw_sentiment or entity_sentiments.get("ms_sentiment", "")
     post.confidence = float(raw_conf) if raw_conf is not None else None
     post.reason = reason
+
+    raw_drugs = item.get("drugs_mentioned")
+    if isinstance(raw_drugs, list):
+        post.drugs_mentioned = [str(d).strip() for d in raw_drugs if str(d).strip()]
 
     if "theme" in item and item["theme"] is not None:
         post.theme = str(item["theme"]).strip()
@@ -129,9 +158,14 @@ def run_classify(
     batch_size: int = 20,
     max_retries: int = 2,
     max_workers: int | None = None,
+    classify_all: bool = False,
 ) -> list[Post]:
-    """Classify send_to_llm posts in batches of 20, in parallel when multiple keys exist."""
-    to_classify = [post for post in posts if post.send_to_llm]
+    """Classify posts in batches of 20, in parallel when multiple keys exist."""
+    to_classify = (
+        list(posts)
+        if classify_all
+        else [post for post in posts if post.send_to_llm]
+    )
     batches = chunk_posts(to_classify, batch_size=batch_size)
     if not batches:
         return posts

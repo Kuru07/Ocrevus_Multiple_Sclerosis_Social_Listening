@@ -156,10 +156,26 @@ PHASE2_QA_COLUMNS: tuple[str, ...] = (
     "Validation_Issues",
 )
 
+PHASE2_ANALYSIS_COLUMNS: tuple[str, ...] = (
+    "Consolidated Theme",
+    "Theme Description",
+    "Rule_Send_To_LLM",
+    "Rule_Noise_Reason",
+)
+
+
+def _lookup_entity_sentiment(post: Post, column_name: str) -> str | None:
+    """Return LLM-assigned entity sentiment for `column_name`, or None."""
+    if not post.entity_sentiments:
+        return None
+    val = post.entity_sentiments.get(column_name.strip().lower())
+    return val if val else None
+
 
 def post_to_classified_row(
     post: Post,
     catalog: TopicCatalog | None = None,
+    extra_columns: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Convert an enriched Post into a flat Phase 2 export dictionary."""
     drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
@@ -174,7 +190,7 @@ def post_to_classified_row(
     else:
         topic_value = post.primary_topic
 
-    return {
+    row: dict[str, Any] = {
         "Group_ID": post.group_id,
         "Repeated_Count": post.repeated_count,
         "Post ID": post.post_id,
@@ -193,14 +209,16 @@ def post_to_classified_row(
         "Drug Mentions": ", ".join(drugs) if drugs else None,
         "Year-Month": post.year_month,
         "Speaker_Voice": post.speaker_voice or None,
-        "Ocrevus_Sentiment": None,
-        "Competitor_Sentiment": None,
-        "MS_Sentiment": None,
+        "Ocrevus_Sentiment": _lookup_entity_sentiment(post, "Ocrevus_Sentiment"),
+        "Competitor_Sentiment": _lookup_entity_sentiment(post, "Competitor_Sentiment"),
+        "MS_Sentiment": _lookup_entity_sentiment(post, "MS_Sentiment"),
         "topics": topic_value,
-        "theme": post.consolidated_theme or post.theme or None,
-        "justification": (
-            post.theme_justification or post.reason or post.noise_reason or None
-        ),
+        "theme": post.theme or None,
+        "justification": post.reason or post.noise_reason or None,
+        "Consolidated Theme": post.consolidated_theme or None,
+        "Theme Description": post.theme_justification or None,
+        "Rule_Send_To_LLM": bool(post.send_to_llm),
+        "Rule_Noise_Reason": post.noise_reason or None,
         "Confidence": post.confidence,
         "QA_Status": post.qa_status or None,
         "Needs_Review": bool(post.needs_review),
@@ -209,27 +227,38 @@ def post_to_classified_row(
         else "",
     }
 
+    for col in extra_columns:
+        if col not in row and col.lower().endswith("_sentiment"):
+            row[col] = _lookup_entity_sentiment(post, col)
+
+    return row
+
 
 def build_classified_export(
     posts: Iterable[Post],
     catalog: TopicCatalog | None = None,
     columns: list[str] | None = None,
     include_qa_columns: bool = True,
+    include_analysis_columns: bool = False,
 ) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
     """Build export columns, all classified rows, and QA-flagged review rows."""
     base_cols = list(columns) if columns is not None else list(DEFAULT_UNIQUE_COLUMNS)
+    export_columns = list(base_cols)
     if include_qa_columns:
-        export_columns = list(base_cols)
         for col in PHASE2_QA_COLUMNS:
             if col not in export_columns:
                 export_columns.append(col)
-    else:
-        export_columns = base_cols
+    if include_analysis_columns:
+        for col in PHASE2_ANALYSIS_COLUMNS:
+            if col not in export_columns:
+                export_columns.append(col)
 
     all_rows: list[dict[str, Any]] = []
     qa_rows: list[dict[str, Any]] = []
     for post in posts:
-        row = post_to_classified_row(post, catalog=catalog)
+        row = post_to_classified_row(
+            post, catalog=catalog, extra_columns=export_columns
+        )
         all_rows.append(row)
         if post.needs_review or post.validation_issues:
             qa_rows.append(row)

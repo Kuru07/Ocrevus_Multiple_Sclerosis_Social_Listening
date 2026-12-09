@@ -16,6 +16,7 @@
   - `test_validate.py`
   - `test_entity_bucket.py`
   - `test_qa.py`
-- **Phase 2 Adapters (Gemini multi-key client, `.env` secrets, CSV/XLSX exporters):**
+- **Phase 2 Adapters & Orchestration (Gemini client, SQLite cache, exporters, Phase2Orchestrator, SOV bridge):**
   - `test_gemini_client.py`
   - `test_exporters.py`
+  - `test_phase2_cache_and_orchestrator.py`

@@ -45,6 +45,7 @@ class Post:
     noise_reason: str = ""
     entity_bucket: str = ""
     sentiment: str = ""
+    entity_sentiments: dict[str, str] = field(default_factory=dict)
     dedup_key: str = ""
     group_id: int | None = None
     repeated_count: int = 1
@@ -101,3 +102,53 @@ class Phase1RunSummary:
     unique_count: int = 0
     duplicate_count: int = 0
     last_completed_batch: int = 0
+
+
+@dataclass(slots=True)
+class CachedClassification:
+    """Persisted Stage 1 LLM classification record keyed by dedup/model/prompt."""
+
+    cache_key: str
+    dedup_key: str
+    model: str
+    prompt_hash: str
+    is_ms_related: bool
+    speaker_voice: str = ""
+    primary_topic: str = ""
+    sentiment: str = ""
+    entity_sentiments: dict[str, str] = field(default_factory=dict)
+    drugs_mentioned: list[str] = field(default_factory=list)
+    confidence: float | None = None
+    reason: str = ""
+    theme: str = ""
+    validation_issues: list[str] = field(default_factory=list)
+    qa_status: str = ""
+    needs_review: bool = False
+
+
+@dataclass(slots=True)
+class ThemeConsolidationResult:
+    """Outputs produced by a Stage 2 ThemeConsolidator adapter."""
+
+    themes_by_post_id: dict[str, tuple[str, str]] = field(default_factory=dict)
+    summary_columns: list[str] = field(default_factory=list)
+    summary_rows: list[dict[str, Any]] = field(default_factory=list)
+    output_workbook: str | None = None
+
+
+@dataclass(slots=True)
+class Phase2RunSummary:
+    """Aggregate counts and output path returned by Phase2Orchestrator."""
+
+    run_id: str
+    status: str
+    total_posts: int = 0
+    skipped_noise: int = 0
+    cache_hits: int = 0
+    llm_classified: int = 0
+    ms_related_count: int = 0
+    not_ms_count: int = 0
+    qa_flagged_count: int = 0
+    validation_issue_count: int = 0
+    consolidated_theme_count: int = 0
+    output_file: str = ""

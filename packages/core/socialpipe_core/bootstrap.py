@@ -4,11 +4,38 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
+from socialpipe_core.builtin.clean_steps import build_clean_steps
+from socialpipe_core.builtin.dictionary_tagger import (
+    DictionaryRuleTagger,
+    RuleSentimentScorer,
+)
+from socialpipe_core.builtin.jinja_prompt_provider import PromptTemplateProvider
+from socialpipe_core.builtin.yaml_router import YamlRouter
 from socialpipe_core.config.loader import load_pack_from_dir
-from socialpipe_core.orchestrator import Phase1Orchestrator, compute_file_sha256
-from socialpipe_core.registry import create_source, create_state_store, create_xlsx_sink
-from socialpipe_ports.models import Phase1RunSummary, RunContext
+from socialpipe_core.config.schema import PackConfig
+from socialpipe_core.orchestrator import (
+    Phase1Orchestrator,
+    Phase2Orchestrator,
+    compute_file_sha256,
+)
+from socialpipe_core.registry import (
+    create_classified_sink,
+    create_llm_client,
+    create_secrets_provider,
+    create_source,
+    create_state_store,
+    create_theme_consolidator,
+    create_xlsx_sink,
+)
+from socialpipe_core.stages.clean import filter_and_clean_posts
+from socialpipe_core.stages.dedup import LowercaseSha256DedupStrategy, assign_dedup_keys
+from socialpipe_core.stages.field_mapper import FieldMapper
+from socialpipe_core.stages.pretag import tag_and_route_posts
+from socialpipe_ports.classify import LLMClient
+from socialpipe_ports.models import Phase1RunSummary, Phase2RunSummary, Post, RunContext
+from socialpipe_ports.themes import ThemeConsolidator
 
 
 def run_phase1_etl(
@@ -68,3 +95,204 @@ def run_phase1_etl(
         )
     finally:
         state_store.close()
+
+
+def _safe_int(val: Any, default: int | None = None) -> int | None:
+    if val is None:
+        return default
+    text = str(val).strip()
+    if text.isdigit():
+        return int(text)
+    return default
+
+
+def _str_val(val: Any) -> str:
+    return "" if val is None else str(val)
+
+
+def _post_from_unique_row(row_num: int, data: dict[str, Any], noise_label: str) -> Post:
+    """Hydrate a Post directly from a Phase 1 `Unique Posts` sheet row."""
+    msg = _str_val(data.get("Message"))
+    raw_drugs = _str_val(data.get("Drug Mentions"))
+    pre_drugs = [d.strip() for d in raw_drugs.split(",") if d.strip()] if raw_drugs else []
+    bucket = _str_val(data.get("Entity Bucket")).strip()
+    is_rule_noise = bucket == noise_label
+    return Post(
+        source_row=row_num,
+        post_id=_str_val(data.get("Post ID")),
+        raw_text=msg,
+        clean_text=msg,
+        raw_row=data,
+        sender_user_id=_str_val(data.get("SenderUserId")),
+        sender_screen_name=_str_val(data.get("SenderScreenName")),
+        sender_profile_link=_str_val(data.get("SenderProfileLink")),
+        sender_followers_count=data.get("Sender Followers Count", ""),
+        sender_influencer_score=data.get("SenderInfluencerScore", ""),
+        sender_age=data.get("SenderAge", ""),
+        sender_gender=_str_val(data.get("SenderGender")),
+        created_time=_str_val(data.get("CreatedTime")),
+        country_code=_str_val(data.get("CountryCode")),
+        year_month=_str_val(data.get("Year-Month")),
+        pre_drugs=pre_drugs,
+        ms_matched=not is_rule_noise,
+        send_to_llm=not is_rule_noise,
+        noise_reason="phase1_rule_noise" if is_rule_noise else "",
+        entity_bucket=bucket,
+        sentiment=_str_val(data.get("Sentiment")),
+        group_id=_safe_int(data.get("Group_ID")),
+        repeated_count=_safe_int(data.get("Repeated_Count"), default=1) or 1,
+    )
+
+
+def _load_posts_for_phase2(
+    pack: PackConfig,
+    input_path: str | Path,
+    *,
+    sheet_name: str | None = None,
+    max_posts: int | None = None,
+) -> list[Post]:
+    """Load posts from Phase 1 `Unique Posts`, raw Sprinklr export, or 3-column sheet."""
+    target_sheet = sheet_name or "Unique Posts"
+    source = create_source(input_path, sheet_name=target_sheet)
+    headers = source.get_headers()
+    header_set = set(headers)
+    is_phase1_unique = "Entity Bucket" in header_set and "Drug Mentions" in header_set
+    has_full_fieldmap = all(col in header_set for col in pack.fieldmap.required_source_columns)
+
+    mapper = FieldMapper(pack.fieldmap) if (not is_phase1_unique and has_full_fieldmap) else None
+    posts: list[Post] = []
+    batch_sz = min(max_posts, 1000) if max_posts else 1000
+
+    for _, records in source.iter_batches(batch_size=batch_sz, skip_batches=0):
+        for rec in records:
+            if is_phase1_unique:
+                posts.append(
+                    _post_from_unique_row(
+                        rec.row_number, rec.data, pack.routing.buckets.noise
+                    )
+                )
+            elif mapper is not None:
+                posts.append(mapper.map_record(rec))
+            else:
+                msg = _str_val(rec.data.get("Message"))
+                posts.append(
+                    Post(
+                        source_row=rec.row_number,
+                        post_id=_str_val(rec.data.get("Post ID")),
+                        raw_text=msg,
+                        raw_row=rec.data,
+                        group_id=_safe_int(rec.data.get("Group_ID")),
+                    )
+                )
+            if max_posts is not None and len(posts) >= max_posts:
+                break
+        if max_posts is not None and len(posts) >= max_posts:
+            break
+
+    if is_phase1_unique:
+        assign_dedup_keys(posts, LowercaseSha256DedupStrategy())
+        return posts
+
+    cleaned, _ = filter_and_clean_posts(
+        posts, build_clean_steps(pack.pipeline.phase1.cleaning_steps)
+    )
+    tagged, _ = tag_and_route_posts(
+        cleaned,
+        DictionaryRuleTagger(pack.dictionary),
+        YamlRouter(pack.routing),
+        RuleSentimentScorer(pack.dictionary.sentiment_lexicon),
+    )
+    assign_dedup_keys(tagged, LowercaseSha256DedupStrategy())
+    return tagged
+
+
+def run_phase2_classify(
+    pack_dir: str | Path,
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    sheet_name: str | None = None,
+    state_db_path: str | Path | None = None,
+    env_file: str | Path | None = None,
+    run_id: str | None = None,
+    batch_size: int | None = None,
+    wave_batches: int | None = None,
+    model: str | None = None,
+    classify_all: bool | None = None,
+    max_posts: int | None = None,
+    consolidate_themes: bool | None = None,
+    sov_dir: str | Path | None = None,
+    topic_numbers: list[int] | None = None,
+    stop_after_wave: int | None = None,
+    llm_client: LLMClient | None = None,
+    theme_consolidator: ThemeConsolidator | None = None,
+) -> Phase2RunSummary:
+    """Build and execute the Phase 2 LLM classification, caching, and export pipeline."""
+    pack_root = Path(pack_dir)
+    pack = load_pack_from_dir(pack_root)
+    p2 = pack.pipeline.phase2
+    out_path = Path(output_path)
+    db_path = Path(state_db_path) if state_db_path else out_path.with_suffix(".state.db")
+    effective_run_id = run_id or f"{pack.pack_id}-p2-{uuid.uuid4().hex[:8]}"
+
+    posts = _load_posts_for_phase2(
+        pack, input_path, sheet_name=sheet_name, max_posts=max_posts
+    )
+    prompt_provider = PromptTemplateProvider.from_file(pack_root / p2.prompt_file)
+    taxonomy_path = pack_root / p2.taxonomy_file
+
+    if llm_client is None:
+        secrets = create_secrets_provider(env_file=env_file)
+        llm_client = create_llm_client(
+            secrets,
+            p2.secret_ref,
+            model=model or p2.model,
+            thinking_level=p2.thinking_level,
+            requests_per_minute=p2.requests_per_minute,
+        )
+
+    use_consolidate = (
+        p2.theme_consolidation.enabled
+        if consolidate_themes is None
+        else consolidate_themes
+    )
+    consolidator = theme_consolidator
+    if consolidator is None and use_consolidate:
+        consolidator = create_theme_consolidator(
+            sov_dir=sov_dir or p2.theme_consolidation.sov_dir,
+            python_executable=p2.theme_consolidation.python_executable,
+            leiden=p2.theme_consolidation.leiden,
+            backend=p2.theme_consolidation.backend,
+        )
+
+    qa_sheet = p2.output_sheets[1] if len(p2.output_sheets) > 1 else "QA Review"
+    sink = create_classified_sink(
+        out_path,
+        main_sheet=p2.output_sheets[0] if p2.output_sheets else "Unique Posts",
+        qa_sheet=qa_sheet,
+        fail_on_cell_overflow=p2.fail_on_cell_overflow,
+    )
+    cache = create_state_store(db_path, backend=pack.pipeline.phase1.state_backend)
+
+    try:
+        orchestrator = Phase2Orchestrator(
+            pack=pack,
+            prompt_provider=prompt_provider,
+            llm_client=llm_client,
+            sink=sink,
+            taxonomy_path=taxonomy_path,
+            cache=cache,
+            theme_consolidator=consolidator,
+            model_name=model or getattr(llm_client, "model", p2.model),
+        )
+        return orchestrator.run(
+            posts,
+            run_id=effective_run_id,
+            classify_all=classify_all,
+            batch_size=batch_size,
+            wave_batches=wave_batches,
+            topic_numbers=topic_numbers or p2.theme_consolidation.topic_numbers,
+            stop_after_wave=stop_after_wave,
+        )
+    finally:
+        cache.close()

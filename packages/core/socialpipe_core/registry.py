@@ -6,9 +6,12 @@ import importlib
 from pathlib import Path
 from typing import Any
 
+from socialpipe_ports.classify import LLMClient
+from socialpipe_ports.secrets import SecretsProvider
 from socialpipe_ports.sink import ClassifiedSink, Sink
 from socialpipe_ports.source import SourceConnector
 from socialpipe_ports.state import StateStore
+from socialpipe_ports.themes import ThemeConsolidator
 
 _SOURCE_ADAPTERS: dict[str, str] = {
     ".csv": "socialpipe_adapters.sources.csv:CsvSourceConnector",
@@ -24,6 +27,18 @@ _SINK_ADAPTERS: dict[str, str] = {
     "xlsx_workbook": "socialpipe_adapters.sinks.xlsx_workbook:XlsxWorkbookSink",
     "classified_xlsx": "socialpipe_adapters.sinks.xlsx_workbook:ClassifiedXlsxSink",
     "classified_csv": "socialpipe_adapters.sinks.csv:CsvClassifiedSink",
+}
+
+_SECRET_ADAPTERS: dict[str, str] = {
+    "env": "socialpipe_adapters.secrets.env:EnvSecretsProvider",
+}
+
+_LLM_ADAPTERS: dict[str, str] = {
+    "gemini": "socialpipe_adapters.llm.gemini:GeminiLLMClient",
+}
+
+_THEME_ADAPTERS: dict[str, str] = {
+    "sov_modelling": "socialpipe_adapters.themes.sov_modelling:SovModellingConsolidator",
 }
 
 
@@ -96,3 +111,54 @@ def create_classified_sink(
             fail_on_cell_overflow=fail_on_cell_overflow,
         )
     raise ValueError(f"Unsupported classified export format {ext!r}. Use .csv or .xlsx.")
+
+
+def create_secrets_provider(
+    env_file: str | Path | None = None,
+    backend: str = "env",
+) -> SecretsProvider:
+    """Create a SecretsProvider instance for the configured backend."""
+    if backend not in _SECRET_ADAPTERS:
+        raise ValueError(f"Unsupported secrets backend: {backend!r}")
+    cls = _load_symbol(_SECRET_ADAPTERS[backend])
+    return cls(env_file=env_file)
+
+
+def create_llm_client(
+    secrets: SecretsProvider,
+    secret_ref: str,
+    *,
+    model: str = "gemini-3.5-flash-lite",
+    thinking_level: str = "LOW",
+    requests_per_minute: int = 15,
+    backend: str = "gemini",
+) -> LLMClient:
+    """Create a configured LLMClient from SecretsProvider."""
+    if backend not in _LLM_ADAPTERS:
+        raise ValueError(f"Unsupported LLM backend: {backend!r}")
+    cls = _load_symbol(_LLM_ADAPTERS[backend])
+    return cls.from_secrets(
+        secrets,
+        secret_ref,
+        model=model,
+        thinking_level=thinking_level,
+        requests_per_minute=requests_per_minute,
+    )
+
+
+def create_theme_consolidator(
+    *,
+    sov_dir: str | Path | None = None,
+    python_executable: str | None = None,
+    leiden: bool = False,
+    backend: str = "sov_modelling",
+) -> ThemeConsolidator:
+    """Create a Stage 2 ThemeConsolidator adapter."""
+    if backend not in _THEME_ADAPTERS:
+        raise ValueError(f"Unsupported theme consolidation backend: {backend!r}")
+    cls = _load_symbol(_THEME_ADAPTERS[backend])
+    return cls(
+        sov_dir=sov_dir,
+        python_executable=python_executable,
+        leiden=leiden,
+    )
