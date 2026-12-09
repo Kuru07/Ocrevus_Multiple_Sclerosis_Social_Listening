@@ -50,10 +50,12 @@ Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   $env:PYTHONPATH = "E:\Ocrevus-Full\packages\ports;E:\Ocrevus-Full\packages\core;E:\Ocrevus-Full\packages\adapters"
   ```
 - **Gemini API key(s) in `.env`:**
+  Supports any number of unique keys (`GEMINI_API_KEYS=k1,k2,...`, `GEMINI_API_KEY=...`, or `GEMINI_API_KEY_1`..`GEMINI_API_KEY_N`). Each key gets its own `15` RPM sliding window (`N × 15` RPM total across `N` workers) with `401`/`429` failover and `503` exponential backoff:
   ```env
   GEMINI_API_KEY_1=your_api_key_here
   # GEMINI_API_KEY_2=optional_second_project_key
   ```
+  *(Note: Google scopes interactive RPM/TPM/RPD per Cloud project, so keys should belong to **separate Google Cloud projects** to scale quota.)*
 - **Real `sov-modelling` runtime (GPU host for Stage 2):**
   1. Extract `sov-modelling` to a local folder (e.g. `C:\sov-modelling`) and install its dependencies into its own venv (`pandas`, `numpy`, `scikit-learn`, `umap-learn`, `hdbscan`, `requests`, `rich`, `huggingface_hub`).
   2. Install `llama.cpp`'s `llama-server` with GPU support (CUDA on Windows/Linux with 4+ GB VRAM, or Metal on Apple Silicon) and set `LLAMA_SERVER` (e.g. `C:\llama\llama-server.exe`). On Apple Silicon set `SOV_LLM_CPU_FFN_LAYERS=0`.
@@ -87,6 +89,9 @@ Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   --sov-dir C:\sov-modelling
 ```
 - All outputs and SQLite `.state.db` checkpoints stay inside `Data/output/` (ignored by Git via `.gitignore`).
+- **How `--wave-batches` works:** Controls checkpoint wave size (`wave_size = batch_size × wave_batches`). Each wave runs `classify → validate → postprocess → qa` and commits valid results to `classification_cache` in SQLite before moving on:
+  - Default (`batch_size=20`, `wave_batches=2`) checkpoints every `40` posts.
+  - Because `run_classify` parallelizes up to `min(num_keys, wave_batches)` batches per wave, set `--wave-batches >= <number of API keys>` (e.g., `--wave-batches 5` for 5 keys) to keep all keys busy concurrently.
 - **Resume after interruption:** Re-run the exact same `phase2` command with the same `--state-db`; completed waves hydrate from `classification_cache` without re-calling Gemini.
 - **Standalone / direct input:** You can also pass `--input Data/Consolidated_Master_Data.xlsx` directly to `phase2` (runs cleaning, rule-tagging, and dedup on load), though running `phase1` first is recommended for large datasets so duplicates are collapsed globally beforehand.
 - **Useful options:**
