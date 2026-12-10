@@ -269,11 +269,42 @@ def run_phase2_classify(
     )
     consolidator = theme_consolidator
     if consolidator is None and use_consolidate:
+        tc = p2.theme_consolidation
+        taxonomy_aliases = {
+            f"{t.id}. {alias}": f"{t.id}. {t.name}"
+            for t in pack.taxonomy.topics
+            for alias in t.aliases
+        }
+        merged_aliases = {**taxonomy_aliases, **tc.topic_aliases}
+        skip_words = tuple(
+            dict.fromkeys(
+                [
+                    pack.taxonomy.non_relevant_topic_label.lower(),
+                    *(w.lower() for w in tc.skip_topic_words),
+                    "non-domain",
+                    "noise",
+                ]
+            )
+        )
         consolidator = create_theme_consolidator(
-            sov_dir=sov_dir or p2.theme_consolidation.sov_dir,
-            python_executable=p2.theme_consolidation.python_executable,
-            leiden=p2.theme_consolidation.leiden,
-            backend=p2.theme_consolidation.backend,
+            sov_dir=sov_dir or tc.sov_dir,
+            python_executable=tc.python_executable,
+            leiden=tc.leiden,
+            backend=tc.backend,
+            domain_name=pack.taxonomy.domain_name,
+            primary_brand=pack.routing.primary_brand,
+            id_column=tc.id_column or pack.fieldmap.source_columns.get("post_id", "Post ID"),
+            text_columns=tc.text_columns or pack.fieldmap.text_resolution.fallback_columns,
+            topic_column=tc.topic_column,
+            topic_aliases=merged_aliases,
+            skip_topic_words=skip_words,
+            min_words_to_cluster=tc.min_words_to_cluster,
+            embed_instruction=tc.embed_instruction,
+            system_prompt=tc.system_prompt,
+            naming_examples=tc.naming_examples,
+            merge_examples=tc.merge_examples,
+            cache_dir=tc.cache_dir or (out_path.parent / ".sov_cache"),
+            models_dir=tc.models_dir,
         )
 
     qa_sheet = p2.output_sheets[1] if len(p2.output_sheets) > 1 else "QA Review"

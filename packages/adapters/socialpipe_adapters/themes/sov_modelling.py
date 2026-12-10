@@ -89,7 +89,7 @@ def parse_sov_workbook(workbook_path: str | Path) -> ThemeConsolidationResult:
 
 
 class SovModellingConsolidator:
-    """Runs external `sov-modelling` CLI and hydrates Consolidated Theme onto Posts."""
+    """Runs integrated `sov_engine` (or optional external `sov-modelling`) and hydrates themes."""
 
     def __init__(
         self,
@@ -97,7 +97,25 @@ class SovModellingConsolidator:
         python_executable: str | None = None,
         leiden: bool = False,
         runner: Callable[[list[str], Path], None] | None = None,
+        *,
+        sov_config: Any | None = None,
+        domain_name: str | None = None,
+        primary_brand: str | None = None,
+        id_column: str | None = None,
+        text_columns: tuple[str, ...] | list[str] | None = None,
+        topic_column: str | None = None,
+        topic_aliases: dict[str, str] | None = None,
+        skip_topic_words: tuple[str, ...] | list[str] | None = None,
+        min_words_to_cluster: int | None = None,
+        embed_instruction: str | None = None,
+        system_prompt: str | None = None,
+        naming_examples: str | None = None,
+        merge_examples: str | None = None,
+        cache_dir: str | Path | None = None,
+        models_dir: str | Path | None = None,
     ) -> None:
+        from .sov_engine.config import build_sov_config
+
         raw_dir = sov_dir or os.environ.get("SOV_MODELLING_DIR")
         self.sov_dir = Path(raw_dir) if raw_dir else None
         self.python_executable = (
@@ -107,29 +125,65 @@ class SovModellingConsolidator:
         )
         self.leiden = leiden
         self._runner = runner or _default_runner
+        self.sov_config = sov_config or build_sov_config(
+            domain_name=domain_name,
+            primary_brand=primary_brand,
+            id_column=id_column,
+            text_columns=text_columns,
+            topic_column=topic_column,
+            topic_aliases=topic_aliases,
+            skip_topic_words=skip_topic_words,
+            min_words_to_cluster=min_words_to_cluster,
+            embed_instruction=embed_instruction,
+            system_prompt=system_prompt,
+            naming_examples=naming_examples,
+            merge_examples=merge_examples,
+            cache_dir=cache_dir,
+            models_dir=models_dir,
+        )
 
-    def consolidate(
+    def _run_integrated(
         self,
-        classified_path: str | Path,
+        in_path: Path,
         *,
-        sheet_name: str = "Unique Posts",
-        topic_numbers: list[int] | None = None,
-        output_dir: str | Path | None = None,
-    ) -> ThemeConsolidationResult:
-        """Invoke `sov-modelling` on `classified_path` and parse Consolidated Themes."""
-        if self.sov_dir is None:
-            raise FileNotFoundError(
-                "sov-modelling directory is not configured. Set phase2.theme_consolidation.sov_dir, "
-                "pass --sov-dir, or set SOV_MODELLING_DIR."
-            )
+        sheet_name: str,
+        out_root: Path,
+        topic_numbers: list[int] | None,
+        out_name: str,
+    ) -> None:
+        """Execute built-in modular `sov_engine` in-process using `self.sov_config`."""
+        try:
+            from .sov_engine.pipeline import run as run_integrated_sov
+        except ImportError as exc:
+            raise RuntimeError(
+                "Integrated SOV theme consolidation requires optional dependencies "
+                "(pandas, numpy, scikit-learn, umap-learn, hdbscan, requests, "
+                "huggingface_hub, rich). Install them with `pip install -e .[sov]`."
+            ) from exc
+
+        run_integrated_sov(
+            input_path=in_path,
+            sheet=sheet_name,
+            output_dir=out_root,
+            topic_numbers=topic_numbers,
+            leiden=self.leiden,
+            out_name=out_name,
+            cfg=self.sov_config,
+        )
+
+    def _run_external(
+        self,
+        in_path: Path,
+        *,
+        sheet_name: str,
+        out_root: Path,
+        topic_numbers: list[int] | None,
+        out_name: str,
+    ) -> None:
+        assert self.sov_dir is not None
         entrypoint = self.sov_dir / "run.py"
         if not entrypoint.is_file():
             raise FileNotFoundError(f"sov-modelling entrypoint not found: {entrypoint}")
-
-        in_path = Path(classified_path).resolve()
-        out_root = Path(output_dir).resolve() if output_dir else in_path.parent
-        out_root.mkdir(parents=True, exist_ok=True)
-        out_name = f"{in_path.stem}_sov"
 
         cmd = [
             self.python_executable,
@@ -149,6 +203,38 @@ class SovModellingConsolidator:
             cmd.append("--leiden")
 
         self._runner(cmd, self.sov_dir)
+
+    def consolidate(
+        self,
+        classified_path: str | Path,
+        *,
+        sheet_name: str = "Unique Posts",
+        topic_numbers: list[int] | None = None,
+        output_dir: str | Path | None = None,
+    ) -> ThemeConsolidationResult:
+        """Run integrated SOV clustering (or external `sov_dir` override) and parse themes."""
+        in_path = Path(classified_path).resolve()
+        out_root = Path(output_dir).resolve() if output_dir else in_path.parent
+        out_root.mkdir(parents=True, exist_ok=True)
+        out_name = f"{in_path.stem}_sov"
+
+        if self.sov_dir is not None:
+            self._run_external(
+                in_path,
+                sheet_name=sheet_name,
+                out_root=out_root,
+                topic_numbers=topic_numbers,
+                out_name=out_name,
+            )
+        else:
+            self._run_integrated(
+                in_path,
+                sheet_name=sheet_name,
+                out_root=out_root,
+                topic_numbers=topic_numbers,
+                out_name=out_name,
+            )
+
         result_path = out_root / f"{out_name}.xlsx"
         if not result_path.is_file():
             raise FileNotFoundError(

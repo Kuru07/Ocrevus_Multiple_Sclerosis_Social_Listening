@@ -37,3 +37,11 @@ phase2:
     enabled: false
     backend: sov_modelling
     leiden: false
+    skip_topic_words:
+      - non-ms
+      - non-domain
+      - noise
+    topic_aliases:
+      "5. Unmet Needs & Care gaps": "5. Unmet Needs & Care Gaps"
+      "10. Community & Events": "10. Awareness, Community & Events"
+      "9. Healthcare Navigation": "9. Diagnosis & Healthcare Navigation"

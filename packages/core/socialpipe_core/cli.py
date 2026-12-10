@@ -49,9 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
     p2.add_argument(
         "--consolidate-themes",
         action="store_true",
-        help="Run Stage 2 sov-modelling theme consolidation after classification export",
+        help="Run Stage 2 built-in sov_engine theme consolidation after classification export",
     )
-    p2.add_argument("--sov-dir", default=None, help="Path to extracted sov-modelling directory")
+    p2.add_argument(
+        "--sov-dir",
+        default=None,
+        help="Optional override path to external sov-modelling directory (default uses built-in sov_engine)",
+    )
     p2.add_argument(
         "--topics",
         type=int,

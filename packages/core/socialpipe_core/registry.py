@@ -152,6 +152,7 @@ def create_theme_consolidator(
     python_executable: str | None = None,
     leiden: bool = False,
     backend: str = "sov_modelling",
+    **kwargs: Any,
 ) -> ThemeConsolidator:
     """Create a Stage 2 ThemeConsolidator adapter."""
     if backend not in _THEME_ADAPTERS:
@@ -161,4 +162,5 @@ def create_theme_consolidator(
         sov_dir=sov_dir,
         python_executable=python_executable,
         leiden=leiden,
+        **kwargs,
     )

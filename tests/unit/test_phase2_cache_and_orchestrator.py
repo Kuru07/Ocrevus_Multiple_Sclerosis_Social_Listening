@@ -610,3 +610,99 @@ class TestSovModellingConsolidator:
         # Also verify standalone parse_sov_workbook helper
         again = parse_sov_workbook(tmp_path / "classified_sov.xlsx")
         assert again.summary_rows[0]["Posts"] == 1
+
+    def test_consolidate_runs_builtin_sov_engine_without_sov_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import re
+        import sys
+        import types
+
+        from socialpipe_adapters.themes.sov_engine.config import (
+            SovConfig,
+            build_sov_config,
+        )
+        from socialpipe_adapters.themes.sov_engine import progress as sov_progress
+
+        assert sov_progress.ui is not None
+
+        # Regression guard: zero MS/Ocrevus hardcoding inside sov_engine Python modules
+        sov_dir = ROOT / "packages" / "adapters" / "socialpipe_adapters" / "themes" / "sov_engine"
+        forbidden = re.compile(
+            r"(ocrevus|sclerosis|ivermectin|applegate|non-ms|covid|pharmaceutical|master data)",
+            re.IGNORECASE,
+        )
+        for py_file in sov_dir.glob("*.py"):
+            content = py_file.read_text(encoding="utf-8")
+            assert not forbidden.search(content), f"Found domain hardcoding in {py_file.name}"
+
+        cfg = build_sov_config(
+            domain_name="Opioid Safety",
+            primary_brand="OxyContin",
+            text_columns=["Title", "Body"],
+            skip_topic_words=("non-opioid", "noise"),
+            topic_aliases={"1. Overdose": "1. Overdose & Harm Reduction"},
+            cache_dir=tmp_path / ".sov_cache",
+        )
+        assert isinstance(cfg, SovConfig)
+        assert "Opioid Safety" in cfg.resolved_embed_instruction()
+        assert "Opioid Safety" in cfg.resolved_system_prompt()
+        assert "OxyContin" in cfg.resolved_system_prompt()
+        assert "OxyContin" in cfg.resolved_naming_examples()
+        assert cfg.text_col == "Title"
+        assert cfg.text_col_fallbacks == ("Title", "Body")
+
+        captured: dict[str, object] = {}
+
+        def fake_pipeline_run(**kwargs) -> tuple[None, dict]:
+            captured.update(kwargs)
+            out_dir = Path(kwargs["output_dir"])
+            out_name = str(kwargs["out_name"])
+            wb = openpyxl.Workbook()
+            ws_posts = wb.active
+            ws_posts.title = "Posts"
+            ws_posts.append(["Post ID", "Consolidated Theme", "Theme Description"])
+            ws_posts.append(["p1", "Naloxone Access", "Requests for wider availability."])
+            ws_sum = wb.create_sheet("Theme Summary")
+            ws_sum.append(["Topic", "Consolidated Theme", "Posts"])
+            ws_sum.append(["1. Harm Reduction", "Naloxone Access", 1])
+            wb.save(out_dir / f"{out_name}.xlsx")
+            wb.close()
+            return None, {}
+
+        fake_mod = types.ModuleType("socialpipe_adapters.themes.sov_engine.pipeline")
+        fake_mod.run = fake_pipeline_run  # type: ignore[attr-defined]
+        monkeypatch.setitem(
+            sys.modules,
+            "socialpipe_adapters.themes.sov_engine.pipeline",
+            fake_mod,
+        )
+
+        stage1_xlsx = tmp_path / "in.xlsx"
+        stage1_xlsx.write_bytes(b"placeholder")
+
+        consolidator = SovModellingConsolidator(
+            sov_dir=None,
+            domain_name="Opioid Safety",
+            primary_brand="OxyContin",
+            skip_topic_words=("non-opioid", "noise"),
+            cache_dir=tmp_path / ".sov_cache",
+        )
+        res = consolidator.consolidate(stage1_xlsx, sheet_name="Unique Posts", topic_numbers=[1])
+        passed_cfg = captured["cfg"]
+        assert isinstance(passed_cfg, SovConfig)
+        assert passed_cfg.domain_name == "Opioid Safety"
+        assert passed_cfg.primary_brand == "OxyContin"
+        assert captured["topic_numbers"] == [1]
+        assert res.themes_by_post_id["p1"] == (
+            "Naloxone Access",
+            "Requests for wider availability.",
+        )
+
+        # Verify MS-specific SOV aliases live cleanly in pack config (pipeline.yaml)
+        ms_pack = load_pack_from_dir(PACK_DIR)
+        assert "non-ms" in ms_pack.pipeline.phase2.theme_consolidation.skip_topic_words
+        assert (
+            ms_pack.pipeline.phase2.theme_consolidation.topic_aliases["9. Healthcare Navigation"]
+            == "9. Diagnosis & Healthcare Navigation"
+        )

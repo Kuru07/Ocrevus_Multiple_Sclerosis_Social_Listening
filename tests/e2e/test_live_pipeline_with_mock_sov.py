@@ -198,7 +198,7 @@ def test_live_full_pipeline_with_mock_sov(
         assert "Consolidated Theme" in hdr
         assert "Theme Summary" in wb.sheetnames
         sum_rows = list(wb["Theme Summary"].iter_rows(values_only=True))
-        if p2_summary["ms_related_count"] > 0:
+        if p2_summary["relevant_count"] > 0:
             assert p2_summary["consolidated_theme_count"] > 0
             assert len(sum_rows) > 1
     finally:

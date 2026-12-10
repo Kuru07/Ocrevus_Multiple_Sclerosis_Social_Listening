@@ -49,7 +49,7 @@ SAMPLE_XLSX = ROOT / "Data" / "Sample_data_2000_MS_classified.xlsx"
 
 def _extract_prompt_posts(prompt: str) -> list[dict]:
     """Parse the JSON array injected into classify.md by PromptTemplateProvider."""
-    marker = "Classify EACH post independently using all instructions above."
+    marker = "using all instructions above."
     idx = prompt.rfind(marker)
     assert idx != -1, "Prompt is missing posts payload marker"
     return json.loads(prompt[idx + len(marker) :].strip())

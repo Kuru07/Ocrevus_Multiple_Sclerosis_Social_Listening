@@ -62,7 +62,7 @@ class Phase1Settings(BaseModel):
 
 
 class ThemeConsolidationSettings(BaseModel):
-    """Optional Stage 2 theme consolidation (sov-modelling) settings."""
+    """Optional Stage 2 theme consolidation (`sov_engine` / `sov_modelling`) settings."""
 
     enabled: bool = False
     backend: str = "sov_modelling"
@@ -70,6 +70,18 @@ class ThemeConsolidationSettings(BaseModel):
     python_executable: str | None = None
     topic_numbers: list[int] | None = None
     leiden: bool = False
+    id_column: str | None = None
+    text_columns: list[str] | None = None
+    topic_column: str = "topics"
+    topic_aliases: dict[str, str] = Field(default_factory=dict)
+    skip_topic_words: list[str] = Field(default_factory=lambda: ["non-domain", "noise"])
+    embed_instruction: str | None = None
+    system_prompt: str | None = None
+    naming_examples: str | None = None
+    merge_examples: str | None = None
+    min_words_to_cluster: int = Field(default=5, ge=1)
+    models_dir: str | None = None
+    cache_dir: str | None = None
 
 
 class Phase2Settings(BaseModel):

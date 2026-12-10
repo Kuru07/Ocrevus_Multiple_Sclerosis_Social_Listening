@@ -22,8 +22,6 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _unique_payload(
-    post: Post, unique_columns: tuple[str, ...] = ()
 _DEFAULT_UNIQUE_COLUMNS: tuple[str, ...] = (
     "Post ID",
     "SenderUserId",
@@ -103,7 +101,6 @@ def _project_post_payload(
     group_id: int | None = None,
     exclude: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Build Phase 1 metadata payload for Unique Posts (Phase 2 fields remain None)."""
     """Project `post` metadata, LLM outputs, and raw_row into a dynamic stage payload."""
     drugs = post.drugs_mentioned if post.drugs_mentioned else post.pre_drugs
     base: dict[str, Any] = {
@@ -119,19 +116,12 @@ def _project_post_payload(
         "SenderInfluencerScore": post.sender_influencer_score,
         "SenderAge": post.sender_age,
         "SenderGender": post.sender_gender,
-        "Message": post.clean_text,
         "Message": post.clean_text or post.raw_text,
         "CreatedTime": post.created_time,
         "CountryCode": post.country_code,
         "Year-Month": post.year_month,
         "Sentiment": post.sentiment or None,
         "Entity Bucket": post.entity_bucket or None,
-        "Drug Mentions": ", ".join(post.pre_drugs) if post.pre_drugs else None,
-        "Year-Month": post.year_month,
-        "Speaker_Voice": None,
-        "topics": None,
-        "theme": None,
-        "justification": None,
         "Drug Mentions": ", ".join(drugs) if drugs else None,
         "Speaker_Voice": post.speaker_voice or None,
         "topics": post.primary_topic or None,
@@ -139,42 +129,14 @@ def _project_post_payload(
         "justification": post.reason or post.noise_reason or None,
         "noise_reason": post.noise_reason,
     }
-    if not unique_columns:
-        base.update(
-            {
-                "Ocrevus_Sentiment": None,
-                "Competitor_Sentiment": None,
-                "MS_Sentiment": None,
-            }
-        )
-        return base
-
     target_cols = columns if columns else default_columns
     return {
-        col: base.get(col, post.raw_row.get(col))
-        for col in unique_columns
-        if col not in ("Group_ID", "Repeated_Count")
         col: _lookup_dynamic_value(post, col, base)
         for col in target_cols
         if col not in exclude
     }
 
 
-def _noise_payload(post: Post, group_id: int) -> dict[str, Any]:
-    """Build metadata payload for Noise Posts."""
-    return {
-        "Group_ID": group_id,
-        "source_row": post.source_row,
-        "Post ID": post.post_id,
-        "UniversalMessageId": post.universal_message_id,
-        "SenderUserId": post.sender_user_id,
-        "SenderScreenName": post.sender_screen_name,
-        "Message": post.clean_text,
-        "CreatedTime": post.created_time,
-        "CountryCode": post.country_code,
-        "Year-Month": post.year_month,
-        "noise_reason": post.noise_reason,
-    }
 def _unique_payload(
     post: Post, unique_columns: tuple[str, ...] = ()
 ) -> dict[str, Any]:
@@ -187,19 +149,6 @@ def _unique_payload(
     )
 
 
-def _duplicate_payload(post: Post, group_id: int) -> dict[str, Any]:
-    """Build metadata payload for Duplicate Posts."""
-    return {
-        "Group_ID": group_id,
-        "Post ID": post.post_id,
-        "UniversalMessageId": post.universal_message_id,
-        "SenderUserId": post.sender_user_id,
-        "SenderScreenName": post.sender_screen_name,
-        "Message": post.clean_text,
-        "CreatedTime": post.created_time,
-        "CountryCode": post.country_code,
-        "Year-Month": post.year_month,
-    }
 def _noise_payload(
     post: Post, group_id: int, noise_columns: tuple[str, ...] = ()
 ) -> dict[str, Any]:
@@ -468,7 +417,6 @@ class SqliteStateStore:
                             ctx.run_id,
                             gid,
                             json.dumps(
-                                _duplicate_payload(post, gid), ensure_ascii=False, default=str
                                 _duplicate_payload(post, gid, ctx.duplicate_columns),
                                 ensure_ascii=False,
                                 default=str,
@@ -486,7 +434,6 @@ class SqliteStateStore:
                             ctx.run_id,
                             gid,
                             json.dumps(
-                                _noise_payload(post, gid), ensure_ascii=False, default=str
                                 _noise_payload(post, gid, ctx.noise_columns),
                                 ensure_ascii=False,
                                 default=str,
@@ -695,10 +642,8 @@ class SqliteStateStore:
                     cache_key, dedup_key, model, prompt_hash,
                     is_relevant, speaker_voice, primary_topic, sentiment,
                     entity_sentiments_json, drugs_mentioned_json, confidence,
-                    reason, theme, validation_issues_json, qa_status,
                     reason, theme, llm_outputs_json, validation_issues_json, qa_status,
                     needs_review, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     is_relevant = excluded.is_relevant,
